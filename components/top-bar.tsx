@@ -4,13 +4,16 @@
  * Top Bar
  *
  * Wayfinding for every app screen: the page title (the page's h1), the
- * connected Instagram account, and the theme switch. It is translucent
+ * account switcher (one OpenSetter account per Instagram account), and
+ * the theme switch. It is translucent
  * chrome over the scroll container: clear at rest, material plus a soft
  * scroll-edge fade once content passes under it (see .app-topbar).
  */
 
 import { usePathname } from "next/navigation";
+import AccountSwitcher from "@/components/account-switcher";
 import ThemeToggle from "@/components/theme-toggle";
+import type { WorkspaceSummary } from "@/lib/workspace-summary";
 import { SidebarIcon } from "@/components/nav-icons";
 
 const pageTitles: Record<string, string> = {
@@ -35,16 +38,20 @@ interface TopBarProps {
   onMenuClick: () => void;
   menuOpen: boolean;
   scrolled: boolean;
-  instagramUsername: string | null;
   instagramAccountCount: number;
+  workspaces: WorkspaceSummary[];
+  activeWorkspaceId: string;
+  canAddAccounts: boolean;
 }
 
 export default function TopBar({
   onMenuClick,
   menuOpen,
   scrolled,
-  instagramUsername,
   instagramAccountCount,
+  workspaces,
+  activeWorkspaceId,
+  canAddAccounts,
 }: TopBarProps) {
   const pathname = usePathname();
   const title =
@@ -78,25 +85,24 @@ export default function TopBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {instagramAccountCount > 0 ? (
-            <p
-              className="hidden max-w-48 items-center gap-2 truncate text-footnote text-muted sm:flex"
-              title="Connected Instagram account"
-            >
-              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
-              <span className="truncate">
-                {instagramAccountCount > 1
-                  ? `${instagramAccountCount} accounts`
-                  : `@${instagramUsername}`}
-              </span>
+          {instagramAccountCount > 1 && (
+            // Accounts from before the one-Instagram-per-account rule keep working.
+            <p className="hidden text-footnote text-muted md:block" title="Connected Instagram accounts">
+              {instagramAccountCount} Instagram accounts
             </p>
-          ) : (
+          )}
+          {instagramAccountCount === 0 && (
             <a href="/api/instagram/connect" className="btn btn-primary btn-sm">
               <span>
                 Connect<span className="hidden sm:inline"> Instagram</span>
               </span>
             </a>
           )}
+          <AccountSwitcher
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            canAddAccounts={canAddAccounts}
+          />
           <ThemeToggle />
         </div>
       </div>

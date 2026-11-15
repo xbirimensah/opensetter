@@ -8,7 +8,8 @@ import { prisma } from "@/lib/db/client";
 import { burnPasswordCheck, verifyPassword } from "@/lib/password";
 import { clearAttempts, clientIp, registerAttempt } from "@/lib/login-throttle";
 import { isEmailAllowedToSignIn } from "@/lib/signup-policy";
-import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
+import { readActiveWorkspaceCookie } from "@/lib/active-workspace";
+import { ensureWorkspaceForUser, resolveWorkspaceMembership } from "@/lib/workspace";
 
 type AdapterPrismaClient = Parameters<typeof PrismaAdapter>[0];
 
@@ -158,8 +159,10 @@ export async function getCurrentWorkspaceId(): Promise<string | null> {
   const userId = await getCurrentUserId();
   if (!userId) return null;
 
-  const workspace = await getPrimaryWorkspace(userId);
-  if (workspace) return workspace.id;
+  // Same rule as getCurrentWorkspaceContext: the switcher's choice when
+  // the user is a member of it, else their first membership.
+  const membership = await resolveWorkspaceMembership(userId, await readActiveWorkspaceCookie());
+  if (membership) return membership.workspace.id;
 
   const user = await prisma.user.findUnique({
     where: { id: userId },

@@ -28,7 +28,7 @@ const MESSAGES: Record<string, { tone: Tone; title: string; detail: string }> = 
     tone: "error",
     title: "Not permitted",
     detail:
-      "Only workspace owners and admins can connect an Instagram account.",
+      "Only owners and admins of this account can connect Instagram.",
   },
   meta_rejected: {
     tone: "error",
@@ -40,7 +40,13 @@ const MESSAGES: Record<string, { tone: Tone; title: string; detail: string }> = 
     tone: "warning",
     title: "Account already connected",
     detail:
-      "That Instagram account is connected to another workspace. Disconnect it there first, or connect a different account.",
+      "That Instagram account is already connected in another OpenSetter account. Switch to that account in the top bar, or disconnect it there first.",
+  },
+  one_per_account: {
+    tone: "warning",
+    title: "One Instagram account per account",
+    detail:
+      "This OpenSetter account already has its Instagram account. To manage another Instagram account, use Add account in the account switcher at the top.",
   },
 };
 

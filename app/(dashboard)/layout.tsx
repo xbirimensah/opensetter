@@ -2,7 +2,9 @@ import { redirect } from "next/navigation";
 import DashboardShell from "@/components/dashboard-shell";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
-import { ensureWorkspaceForUser } from "@/lib/workspace";
+import { isOperatorEmail } from "@/lib/ai-setter/operator";
+import { listWorkspaceMemberships } from "@/lib/workspace";
+import { getCurrentWorkspaceContext } from "@/lib/workspace-access";
 
 export default async function DashboardLayout({
   children,
@@ -15,21 +17,25 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  const workspace = await ensureWorkspaceForUser(
-    session.user.id,
-    session.user.email
-  );
-  const accounts = await prisma.instagramAccount.findMany({
-    where: { workspaceId: workspace.id },
-    orderBy: { connectedAt: "desc" },
-    select: { username: true },
-  });
+  // The active account: the switcher's choice when the user is a member
+  // of it, else their first. Everything below is scoped to it.
+  const context = await getCurrentWorkspaceContext();
+  if (!context) {
+    redirect("/login");
+  }
+
+  const [instagramAccountCount, workspaces] = await Promise.all([
+    prisma.instagramAccount.count({ where: { workspaceId: context.workspaceId } }),
+    listWorkspaceMemberships(context.userId),
+  ]);
 
   return (
     <DashboardShell
-      workspaceName={workspace.name}
-      instagramUsername={accounts[0]?.username ?? null}
-      instagramAccountCount={accounts.length}
+      workspaceName={context.workspace.name}
+      instagramAccountCount={instagramAccountCount}
+      workspaces={workspaces}
+      activeWorkspaceId={context.workspaceId}
+      canAddAccounts={isOperatorEmail(session.user.email)}
     >
       {children}
     </DashboardShell>

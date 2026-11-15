@@ -5,12 +5,15 @@ import MobileNav from "@/components/mobile-nav";
 import Sidebar from "@/components/sidebar";
 import TopBar from "@/components/top-bar";
 import { useMediaQuery } from "@/components/inbox/use-media-query";
+import type { WorkspaceSummary } from "@/lib/workspace-summary";
 
 interface DashboardShellProps {
   children: React.ReactNode;
   workspaceName: string;
-  instagramUsername: string | null;
   instagramAccountCount: number;
+  workspaces: WorkspaceSummary[];
+  activeWorkspaceId: string;
+  canAddAccounts: boolean;
 }
 
 /** Scrolled this far, content is under the top bar and its material shows. */
@@ -19,8 +22,10 @@ const SCROLLED_PX = 4;
 export default function DashboardShell({
   children,
   workspaceName,
-  instagramUsername,
   instagramAccountCount,
+  workspaces,
+  activeWorkspaceId,
+  canAddAccounts,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -90,8 +95,10 @@ export default function DashboardShell({
           onMenuClick={openSidebar}
           menuOpen={sidebarOpen}
           scrolled={scrolled}
-          instagramUsername={instagramUsername}
           instagramAccountCount={instagramAccountCount}
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          canAddAccounts={canAddAccounts}
         />
 
         {/* Bottom padding clears the fixed tab bar and the home indicator. */}

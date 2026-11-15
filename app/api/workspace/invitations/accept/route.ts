@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { normalizeInvitationEmail } from "@/lib/workspace-invitations";
+import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -71,11 +72,14 @@ export async function POST(request: NextRequest) {
     }),
   ]);
 
-  return NextResponse.json({
+  const response = NextResponse.json({
     success: true,
     data: {
       workspaceName: invitation.workspace.name,
     },
   });
+  // Open the account just joined.
+  setActiveWorkspaceCookie(response, invitation.workspaceId);
+  return response;
 }
 

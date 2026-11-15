@@ -16,6 +16,7 @@ import {
   verifyOAuthState,
 } from "@/lib/meta/oauth";
 import { canManageWorkspace } from "@/lib/workspace-access";
+import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
 
 export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code");
@@ -73,9 +74,13 @@ export async function GET(request: NextRequest) {
 
     if (!connection.allowed) {
       return NextResponse.redirect(
-        `${baseUrl}/settings?instagram=already_connected`
+        `${baseUrl}/settings?instagram=${connection.reason}`
       );
     }
+    // An account (workspace) is named after its Instagram account, so the
+    // switcher reads like ManyChat's: rename on the first connect only.
+    const isFirstConnect =
+      (await prisma.instagramAccount.count({ where: { workspaceId: state.workspaceId } })) === 0;
 
     const encryptedToken = encryptToken(longLivedToken);
     const tokenExpiresAt = new Date(Date.now() + expiresIn * 1000);
@@ -115,13 +120,24 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    if (isFirstConnect && userInfo.username) {
+      await prisma.workspace.update({
+        where: { id: state.workspaceId },
+        data: { name: `@${userInfo.username}` },
+      });
+    }
+
     await audit({
       action: "instagram.connected",
       workspaceId: state.workspaceId,
       actorUserId: session.user.id,
       detail: { username: userInfo.username },
     });
-    return NextResponse.redirect(`${baseUrl}/dashboard?connected=true`);
+    // Land in the account that was just connected (membership checked above),
+    // even if another one was picked in a second tab meanwhile.
+    const response = NextResponse.redirect(`${baseUrl}/dashboard?connected=true`);
+    setActiveWorkspaceCookie(response, state.workspaceId);
+    return response;
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     const metaCode = err instanceof MetaApiError ? err.code : undefined;

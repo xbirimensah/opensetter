@@ -57,8 +57,9 @@ describe("agency workspace helpers", () => {
     });
   });
 
-  it("allows connecting additional accounts with no plan limit", async () => {
+  it("allows the first Instagram account in an empty workspace", async () => {
     mockPrisma.instagramAccount.findUnique.mockResolvedValue(null);
+    mockPrisma.instagramAccount.count.mockResolvedValue(0);
 
     await expect(
       canConnectInstagramAccount({
@@ -66,6 +67,21 @@ describe("agency workspace helpers", () => {
         instagramId: "ig_123",
       })
     ).resolves.toMatchObject({ allowed: true, reason: null });
+  });
+
+  it("blocks a second, different Instagram account in the same workspace", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue(null);
+    mockPrisma.instagramAccount.count.mockResolvedValue(1);
+
+    await expect(
+      canConnectInstagramAccount({
+        workspaceId: "workspace_123",
+        instagramId: "ig_other",
+      })
+    ).resolves.toMatchObject({ allowed: false, reason: "one_per_account" });
+    expect(mockPrisma.instagramAccount.count).toHaveBeenCalledWith({
+      where: { workspaceId: "workspace_123" },
+    });
   });
 
   it("selects a requested workspace account or falls back to the latest account", async () => {

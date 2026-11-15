@@ -1,7 +1,9 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { SelectChevron, type AccountOption } from "@/components/account-select";
+import type { AccountOption } from "@/components/account-select";
+import AccountNameSettings from "@/components/account-name-settings";
+import TeamSettings from "@/components/team-settings";
 import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
 import PasswordSettings from "@/components/password-settings";
 import IntegrationsSettings from "@/components/integrations-settings";
@@ -26,55 +28,33 @@ interface SettingsData {
   >;
 }
 
-interface WorkspaceMembersData {
-  currentUserRole: "OWNER" | "ADMIN" | "MEMBER";
-  members: Array<{
-    id: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
-    createdAt: string;
-    user: {
-      id: string;
-      email: string | null;
-      name: string | null;
-    };
-  }>;
-  invitations: Array<{
-    id: string;
-    email: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
-    inviteUrl: string;
-    expiresAt: string;
-  }>;
+interface ActiveAccount {
+  name: string;
+  role: "OWNER" | "ADMIN" | "MEMBER";
 }
 
 export default function SettingsPage() {
   const [data, setData] = useState<SettingsData | null>(null);
-  const [membersData, setMembersData] = useState<WorkspaceMembersData | null>(
-    null
-  );
+  const [activeAccount, setActiveAccount] = useState<ActiveAccount | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
-  const [memberError, setMemberError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
       fetch("/api/dashboard/stats").then((res) => res.json()),
-      fetch("/api/workspace/members").then((res) => res.json()),
+      fetch("/api/workspaces").then((res) => res.json()),
     ])
-      .then(([statsPayload, membersPayload]) => {
+      .then(([statsPayload, accountsPayload]) => {
         if (statsPayload.success) setData(statsPayload.data);
-        if (membersPayload.success) setMembersData(membersPayload.data);
+        if (accountsPayload.success) {
+          const active = accountsPayload.data.workspaces.find(
+            (workspace: ActiveAccount & { id: string }) => workspace.id === accountsPayload.data.activeWorkspaceId
+          );
+          if (active) setActiveAccount({ name: active.name, role: active.role });
+        }
       })
       .finally(() => setLoading(false));
   }, []);
-
-  async function refreshMembers() {
-    const res = await fetch("/api/workspace/members");
-    const payload = await res.json();
-    if (payload.success) setMembersData(payload.data);
-  }
 
   async function disconnectInstagram(instagramAccountId: string) {
     if (!confirm("Disconnect Instagram? Campaigns for this account will stop sending DMs.")) {
@@ -88,36 +68,6 @@ export default function SettingsPage() {
       body: JSON.stringify({ instagramAccountId }),
     });
     window.location.reload();
-  }
-
-  async function inviteMember(event: React.FormEvent) {
-    event.preventDefault();
-    setMemberError(null);
-    setBusy("invite");
-    const res = await fetch("/api/workspace/members", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-    });
-    const payload = await res.json();
-    if (payload.success) {
-      setMembersData(payload.data);
-      setInviteEmail("");
-    } else {
-      setMemberError(payload.error ?? "Could not invite member");
-    }
-    setBusy(null);
-  }
-
-  async function removeInvitation(invitationId: string) {
-    setBusy(`invite:${invitationId}`);
-    await fetch("/api/workspace/members", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invitationId }),
-    });
-    await refreshMembers();
-    setBusy(null);
   }
 
   if (loading) {
@@ -137,8 +87,8 @@ export default function SettingsPage() {
 
   const accounts = data?.instagramAccounts ?? [];
   const canManageMembers =
-    membersData?.currentUserRole === "OWNER" ||
-    membersData?.currentUserRole === "ADMIN";
+    activeAccount?.role === "OWNER" || activeAccount?.role === "ADMIN";
+  const accountName = activeAccount?.name ?? data?.workspace.name ?? "this account";
 
   return (
     <div className="max-w-2xl space-y-10">
@@ -148,6 +98,10 @@ export default function SettingsPage() {
       <Suspense fallback={null}>
         <InstagramConnectNotice />
       </Suspense>
+
+      {activeAccount && (
+        <AccountNameSettings name={activeAccount.name} canEdit={canManageMembers} />
+      )}
 
       <section aria-labelledby="settings-instagram">
         <div className="mb-2.5 flex items-center justify-between gap-3 px-1">
@@ -225,143 +179,27 @@ export default function SettingsPage() {
             </div>
           ))}
 
-          <div className="border-t border-border px-4 py-3.5 sm:px-5">
-            <a
-              href="/api/instagram/connect"
-              className={`btn ${accounts.length > 0 ? "btn-secondary" : "btn-primary"}`}
-            >
-              {accounts.length > 0 ? "Connect another account" : "Connect Instagram"}
-            </a>
-          </div>
+          {canManageMembers && (
+            <div className="border-t border-border px-4 py-3.5 sm:px-5">
+              <a
+                href="/api/instagram/connect"
+                className={`btn ${accounts.length > 0 ? "btn-secondary" : "btn-primary"}`}
+              >
+                {accounts.length > 0 ? "Reconnect Instagram" : "Connect Instagram"}
+              </a>
+              {accounts.length > 0 && (
+                <p className="mt-2 text-footnote text-muted">
+                  One Instagram account per OpenSetter account. Reconnect renews this account&apos;s access. To manage another Instagram account, use Add account in the switcher at the top.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       <PasswordSettings />
 
-      <section aria-labelledby="settings-team">
-        <h2 id="settings-team" className="section-title mb-2.5 px-1">
-          Team
-        </h2>
-        <div className="panel overflow-hidden">
-          {membersData?.members.map((member, index) => {
-            const display = member.user.name ?? member.user.email ?? "Unknown member";
-            return (
-              <div
-                key={member.id}
-                className={`flex items-center justify-between gap-4 px-4 py-3 sm:px-5 ${
-                  index > 0 ? "border-t border-border" : ""
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fill-strong text-footnote font-semibold text-muted"
-                  >
-                    {display.charAt(0).toUpperCase()}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground">{display}</p>
-                    <p className="truncate text-footnote text-muted">{member.user.email}</p>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-fill px-2.5 py-1 text-caption font-semibold text-muted">
-                  {member.role.charAt(0) + member.role.slice(1).toLowerCase()}
-                </span>
-              </div>
-            );
-          })}
-
-          {membersData?.invitations.length ? (
-            <div className="border-t border-border px-4 py-3.5 sm:px-5">
-              <p className="mb-2.5 text-footnote font-semibold text-muted">Pending invites</p>
-              <div className="space-y-2">
-                {membersData.invitations.map((invitation) => (
-                  <div
-                    key={invitation.id}
-                    className="flex flex-col gap-3 rounded-xl bg-fill p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {invitation.email}
-                      </p>
-                      <p className="truncate text-footnote text-muted">
-                        {invitation.role.charAt(0) + invitation.role.slice(1).toLowerCase()} ·{" "}
-                        {invitation.inviteUrl}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void navigator.clipboard?.writeText(invitation.inviteUrl)
-                        }
-                        className="btn btn-secondary btn-sm"
-                      >
-                        Copy link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeInvitation(invitation.id)}
-                        disabled={busy === `invite:${invitation.id}`}
-                        className="btn btn-quiet btn-sm text-error"
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {canManageMembers && (
-            <form
-              onSubmit={inviteMember}
-              className="grid gap-2 border-t border-border px-4 py-3.5 sm:grid-cols-[1fr_8.5rem_auto] sm:px-5"
-            >
-              <label className="sr-only" htmlFor="invite-email">
-                Teammate email
-              </label>
-              <input
-                id="invite-email"
-                type="email"
-                value={inviteEmail}
-                onChange={(event) => setInviteEmail(event.target.value)}
-                placeholder="teammate@agency.com"
-                className="field"
-                required
-              />
-              <label className="sr-only" htmlFor="invite-role">
-                Role
-              </label>
-              <span className="relative block">
-                <select
-                  id="invite-role"
-                  value={inviteRole}
-                  onChange={(event) =>
-                    setInviteRole(event.target.value as "ADMIN" | "MEMBER")
-                  }
-                  className="field appearance-none pr-9"
-                >
-                  <option value="MEMBER">Member</option>
-                  <option value="ADMIN">Admin</option>
-                </select>
-                <SelectChevron />
-              </span>
-              <button
-                type="submit"
-                disabled={busy === "invite"}
-                className="btn btn-primary min-h-11 sm:min-h-10"
-              >
-                {busy === "invite" ? "Inviting…" : "Invite"}
-              </button>
-              {memberError && (
-                <p role="alert" className="text-sm text-error sm:col-span-3">{memberError}</p>
-              )}
-            </form>
-          )}
-        </div>
-      </section>
+      <TeamSettings accountName={accountName} />
 
       {canManageMembers && <IntegrationsSettings />}
 

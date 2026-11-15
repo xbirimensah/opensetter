@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ context: { workspaceId: "ws1", userId: "admin1", role: "ADMIN" as string } }));
+const state = vi.hoisted(() => ({
+  context: { workspaceId: "ws1", userId: "admin1", role: "ADMIN" as string, workspace: { name: "@acct" } },
+}));
 const db = vi.hoisted(() => ({
   workspaceMember: { findFirst: vi.fn(), findMany: vi.fn(async () => []), update: vi.fn(), delete: vi.fn(), upsert: vi.fn() },
-  workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(), updateMany: vi.fn() },
+  workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => ({ token: "tok" })), updateMany: vi.fn() },
   user: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
@@ -24,7 +26,7 @@ function req(body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.context = { workspaceId: "ws1", userId: "admin1", role: "ADMIN" };
+  state.context = { workspaceId: "ws1", userId: "admin1", role: "ADMIN", workspace: { name: "@acct" } };
 });
 
 describe("workspace member rules", () => {
@@ -52,12 +54,12 @@ describe("workspace member rules", () => {
     expect((await DELETE(req({ memberId: "m2" }))).status).toBe(403);
     expect(db.workspaceMember.delete).not.toHaveBeenCalled();
 
-    state.context = { workspaceId: "ws1", userId: "owner1", role: "OWNER" };
+    state.context = { workspaceId: "ws1", userId: "owner1", role: "OWNER", workspace: { name: "@acct" } };
     expect((await PATCH(req({ memberId: "m2", role: "MEMBER" }))).status).toBe(200);
   });
 
   it("hides invite links from plain members", async () => {
-    state.context = { workspaceId: "ws1", userId: "m1", role: "MEMBER" };
+    state.context = { workspaceId: "ws1", userId: "m1", role: "MEMBER", workspace: { name: "@acct" } };
     db.workspaceInvitation.findMany.mockResolvedValue([
       { id: "i1", email: "a@b.de", role: "MEMBER", token: "secret-token", expiresAt: new Date(), createdAt: new Date() },
     ] as never);

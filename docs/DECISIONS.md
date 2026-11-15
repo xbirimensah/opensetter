@@ -98,3 +98,16 @@ The owner asked for one "Flows" section with a ManyChat-style canvas ("combine c
 - Live flows do not autosave; edits wait for "Publish". Drafts and paused flows autosave.
 - Classic campaigns (no flow) stay as they are, listed with a Classic badge; no automatic conversion.
 - Canvas: `@xyflow/react` 12 (MIT, React 19 compatible).
+
+## 2026-11-15: Multiple accounts, ManyChat style (owner decision)
+
+The owner asked for ManyChat-style accounts: one person can be in many accounts, switches between them, and sees only the accounts they are a member of. One OpenSetter account (workspace) is one Instagram account.
+
+- Active account: an httpOnly cookie `opensetter_workspace` holding a workspace id. It is only a preference: every request checks membership (`resolveWorkspaceMembership`) and falls back to the user's first membership, so a forged id never opens another account. All pages and API routes already scope through `getCurrentWorkspaceContext` / `getCurrentWorkspaceId`; the webhook, worker and `/api/v1` key their work off the Instagram account or API key, not the session.
+- Switcher in the top bar lists the user's memberships by Instagram handle and picture (`/api/workspaces/[id]/avatar`, members only). Switching reloads the app and clears the tab's sessionStorage.
+- "Add account" (operators only, `OPENSETTER_OPERATOR_EMAILS`): creates the workspace with the creator as OWNER, makes it active and goes straight to Connect Instagram. The first connect renames the account to `@handle`; owners and admins can rename it in Settings.
+- One Instagram account per account, enforced in `canConnectInstagramAccount` (reason `one_per_account`). Reconnecting the same Instagram account still works. Accounts that already hold several keep working.
+- Server resources (CLI login, env API key, knowledge base, instance-wide diagnostics) stay with the operator's FIRST owned workspace only, so an account the operator sets up for someone else never reads the operator's notes or spends their subscription. `OPENSETTER_OPERATOR_WORKSPACE_IDS` names them explicitly when more should have them.
+- Team per account in Settings: invite by email (sent through Resend with the sign-in sender; the link can still be copied), change roles, remove people, revoke invites. Same rules as before: owners and admins manage, only the owner grants or removes admin rights, the owner can't be changed. Accepting an invite opens that account.
+- Pending invites are no longer accepted silently on every dashboard load for people who already have an account: they accept with the link (new accounts are still joined on their first sign-in).
+- No schema change, no migration.

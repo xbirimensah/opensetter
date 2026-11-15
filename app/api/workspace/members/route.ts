@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { audit } from "@/lib/audit";
+import { sendInviteEmail } from "@/lib/workspace-invite-email";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import {
@@ -30,7 +31,8 @@ const deleteSchema = z.object({
 
 async function getMemberPayload(
   workspaceId: string,
-  currentUserRole?: "OWNER" | "ADMIN" | "MEMBER"
+  currentUserRole?: "OWNER" | "ADMIN" | "MEMBER",
+  currentUserId?: string
 ) {
   const [members, invitations] = await Promise.all([
     prisma.workspaceMember.findMany({
@@ -67,6 +69,7 @@ async function getMemberPayload(
   const canSeeLinks = currentUserRole ? canManageWorkspace(currentUserRole) : false;
   return {
     ...(currentUserRole ? { currentUserRole } : {}),
+    ...(currentUserId ? { currentUserId } : {}),
     members,
     invitations: invitations.map(({ token, ...invitation }) => ({
       ...invitation,
@@ -87,7 +90,7 @@ export async function GET() {
   return NextResponse.json({
     success: true,
     data: {
-      ...(await getMemberPayload(context.workspaceId, context.role)),
+      ...(await getMemberPayload(context.workspaceId, context.role, context.userId)),
     },
   });
 }
@@ -139,41 +142,51 @@ export async function POST(request: NextRequest) {
 
   // Everyone, existing users included, gets an invitation they must accept:
   // nobody is added to a workspace without saying yes.
-  {
-    await prisma.workspaceInvitation.upsert({
-      where: {
-        workspaceId_email: {
-          workspaceId: context.workspaceId,
-          email,
-        },
-      },
-      create: {
+  const invitation = await prisma.workspaceInvitation.upsert({
+    where: {
+      workspaceId_email: {
         workspaceId: context.workspaceId,
         email,
-        role: parsed.data.role,
-        token: generateInvitationToken(),
-        invitedByUserId: context.userId,
-        expiresAt: getInvitationExpiry(),
       },
-      update: {
-        role: parsed.data.role,
-        status: "PENDING",
-        token: generateInvitationToken(),
-        invitedByUserId: context.userId,
-        expiresAt: getInvitationExpiry(),
-      },
-    });
-  }
+    },
+    create: {
+      workspaceId: context.workspaceId,
+      email,
+      role: parsed.data.role,
+      token: generateInvitationToken(),
+      invitedByUserId: context.userId,
+      expiresAt: getInvitationExpiry(),
+    },
+    update: {
+      role: parsed.data.role,
+      status: "PENDING",
+      token: generateInvitationToken(),
+      invitedByUserId: context.userId,
+      expiresAt: getInvitationExpiry(),
+    },
+    select: { token: true },
+  });
+  const inviter = await prisma.user.findUnique({
+    where: { id: context.userId },
+    select: { name: true },
+  });
+  const emailSent = await sendInviteEmail({
+    to: email,
+    accountName: context.workspace.name,
+    role: parsed.data.role,
+    inviteUrl: buildInvitationUrl(invitation.token),
+    invitedBy: inviter?.name ?? null,
+  });
   await audit({
     action: "workspace.member_invited",
     workspaceId: context.workspaceId,
     actorUserId: context.userId,
-    detail: { email, role: parsed.data.role },
+    detail: { email, role: parsed.data.role, emailSent },
   });
 
   return NextResponse.json({
     success: true,
-    data: await getMemberPayload(context.workspaceId, context.role),
+    data: { ...(await getMemberPayload(context.workspaceId, context.role, context.userId)), emailSent },
   });
 }
 
@@ -229,7 +242,7 @@ export async function PATCH(request: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: await getMemberPayload(context.workspaceId, context.role),
+    data: await getMemberPayload(context.workspaceId, context.role, context.userId),
   });
 }
 
@@ -301,6 +314,6 @@ export async function DELETE(request: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: await getMemberPayload(context.workspaceId, context.role),
+    data: await getMemberPayload(context.workspaceId, context.role, context.userId),
   });
 }

@@ -14,6 +14,8 @@ export type AuditAction =
   | "auth.password_login_failed"
   | "auth.email_link_requested"
   | "auth.password_changed"
+  | "workspace.created"
+  | "workspace.renamed"
   | "workspace.member_invited"
   | "workspace.member_role_changed"
   | "workspace.member_removed"
