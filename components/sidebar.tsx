@@ -84,7 +84,7 @@ export default function Sidebar({
   workspaceName,
 }: SidebarProps) {
   const pathname = usePathname();
-  const initial = workspaceName.trim().charAt(0).toUpperCase() || "W";
+  const initial = workspaceName.trim().replace(/^@/, "").charAt(0).toUpperCase() || "W";
 
   return (
     <>

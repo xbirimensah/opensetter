@@ -189,7 +189,7 @@ export default function SettingsPage() {
               </a>
               {accounts.length > 0 && (
                 <p className="mt-2 text-footnote text-muted">
-                  One Instagram account per OpenSetter account. Reconnect renews this account&apos;s access. To manage another Instagram account, use Add account in the switcher at the top.
+                  One Instagram account per OpenSetter account. Reconnect renews this account&apos;s access; another Instagram account gets its own OpenSetter account.
                 </p>
               )}
             </div>
