@@ -2,7 +2,8 @@
 
 /**
  * Search and quick filters above the inbox list: free text (handle,
- * email, phone, message text), a conversation state and a tag.
+ * email, phone, message text), a conversation state (unread, unanswered,
+ * AI draft, in a flow) and a tag.
  */
 
 import type { InboxStatus } from "@/lib/inbox/filters";
@@ -18,7 +19,8 @@ export const EMPTY_LIST_FILTER: InboxListFilter = { q: "", status: "", tag: "" }
 
 const STATUS_OPTIONS: Array<{ value: InboxStatus | ""; label: string }> = [
   { value: "", label: "All" },
-  { value: "needs_reply", label: "Needs reply" },
+  { value: "unread", label: "Unread" },
+  { value: "needs_reply", label: "Unanswered" },
   { value: "held_draft", label: "AI draft" },
   { value: "active_flow", label: "In a flow" },
 ];

@@ -443,6 +443,9 @@ model DmConversation {
   lastOutboundAt  DateTime?
   /// When the last quiet-prospect nudge was sent (one per 24h window).
   lastNudgeAt     DateTime?
+  /// Shared team read point: the thread is unread while an inbound message
+  /// is newer. Null = never opened. Set by opening the thread in the inbox.
+  lastReadAt      DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

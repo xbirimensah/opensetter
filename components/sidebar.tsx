@@ -12,6 +12,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentType } from "react";
+import { formatBadgeCount } from "@/lib/inbox/reply-state";
 import {
   AiSetterIcon,
   CloseIcon,
@@ -75,6 +76,8 @@ interface SidebarProps {
   isDesktop: boolean;
   onClose: () => void;
   workspaceName: string;
+  /** Unread inbox threads in the active account. */
+  inboxUnread: number;
 }
 
 export default function Sidebar({
@@ -82,6 +85,7 @@ export default function Sidebar({
   isDesktop,
   onClose,
   workspaceName,
+  inboxUnread,
 }: SidebarProps) {
   const pathname = usePathname();
   const initial = workspaceName.trim().replace(/^@/, "").charAt(0).toUpperCase() || "W";
@@ -136,6 +140,7 @@ export default function Sidebar({
               {navItems.slice(start, end).map((item) => {
                 const isActive = isItemActive(pathname, item);
                 const ItemIcon = item.icon;
+                const badge = item.href === "/inbox" && inboxUnread > 0 ? inboxUnread : 0;
                 return (
                   <li key={item.href}>
                     <Link
@@ -155,6 +160,12 @@ export default function Sidebar({
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
+                      {badge > 0 && (
+                        <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-caption font-semibold tabular-nums text-white">
+                          {formatBadgeCount(badge)}
+                          <span className="sr-only"> unread</span>
+                        </span>
+                      )}
                     </Link>
                   </li>
                 );

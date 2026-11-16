@@ -172,3 +172,12 @@ export const SearchIcon = (p: IconProps) => (
     <path d="m20 20-4.2-4.2" />
   </Icon>
 );
+
+/** Mark as unread: a closed envelope with the unread dot. */
+export const MarkUnreadIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M13 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6" />
+    <path d="m3 7.5 9 5.5 3.2-1.95" />
+    <circle cx="19" cy="5" r="2.25" fill="currentColor" stroke="none" />
+  </Icon>
+);

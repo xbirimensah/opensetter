@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     dmConversation: { count: vi.fn(), findMany: vi.fn() },
     dmMessage: { groupBy: vi.fn(), findMany: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -177,6 +178,16 @@ describe("GET /api/inbox/conversations with filters", () => {
       { conversationId: "c2", _max: { sentAt } },
     ]);
     mocks.prisma.dmMessage.findMany.mockResolvedValue([message("c1", "IN"), message("c2", "OUT")]);
+    // Reply stats: c1 waits on us since 09:00, c2 was answered (by the AI, say).
+    mocks.prisma.$queryRaw.mockResolvedValue([
+      {
+        id: "c1",
+        lastInboundAt: sentAt,
+        lastOutboundAt: null,
+        firstUnansweredAt: new Date("2026-10-20T09:00:00Z"),
+      },
+      { id: "c2", lastInboundAt: new Date("2026-10-20T09:00:00Z"), lastOutboundAt: sentAt, firstUnansweredAt: null },
+    ]);
 
     const res = await listConversations(
       new NextRequest("http://localhost/api/inbox/conversations?instagramAccountId=acc1&q=hi&status=needs_reply")
@@ -185,6 +196,12 @@ describe("GET /api/inbox/conversations with filters", () => {
     expect(body.data.filtered).toBe(true);
     expect(body.data.conversations.map((c: { id: string }) => c.id)).toEqual(["c1"]);
     expect(body.data.conversations[0].tags).toEqual(["lead"]);
+    expect(body.data.conversations[0].unanswered).toEqual({
+      since: "2026-10-20T09:00:00.000Z",
+      lastInboundAt: "2026-10-20T10:00:00.000Z",
+    });
+    // Never opened since the contact wrote: unread for the team.
+    expect(body.data.conversations[0].unread).toBe(true);
     expect(body.data.availableTags).toEqual(["lead"]);
     expect(mocks.prisma.dmMessage.groupBy.mock.calls[0][0].where).toEqual({ conversationId: { in: ["c1", "c2"] } });
   });
@@ -193,6 +210,7 @@ describe("GET /api/inbox/conversations with filters", () => {
     mocks.prisma.dmConversation.findMany.mockResolvedValueOnce([]).mockResolvedValue([]);
     mocks.prisma.dmMessage.groupBy.mockResolvedValue([]);
     mocks.prisma.dmMessage.findMany.mockResolvedValue([]);
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
     const res = await listConversations(new NextRequest("http://localhost/api/inbox/conversations?instagramAccountId=acc1&q=nobody"));
     const body = await res.json();
     expect(body.data).toMatchObject({ mode: "mirror", conversations: [], filtered: true });

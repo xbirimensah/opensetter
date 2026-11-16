@@ -13,7 +13,7 @@ export const FILTER_LIMITS = {
 } as const;
 
 /** Conversation states the inbox can narrow to. */
-export const INBOX_STATUSES = ["needs_reply", "held_draft", "active_flow"] as const;
+export const INBOX_STATUSES = ["unread", "needs_reply", "held_draft", "active_flow"] as const;
 export type InboxStatus = (typeof INBOX_STATUSES)[number];
 
 export interface ContactFilter {
@@ -68,7 +68,8 @@ function handleQuery(q: string): string {
 /**
  * Where clause for DmConversation in one account. `searchMessages` adds
  * message text to the free-text search (the inbox does, the contact list
- * does not). "needs_reply" is decided on the last message by the caller.
+ * does not). "unread" and "needs_reply" (unanswered) compare message times
+ * with the thread, so the inbox route decides them (lib/inbox/read-state).
  */
 export function conversationWhere(
   instagramAccountId: string,

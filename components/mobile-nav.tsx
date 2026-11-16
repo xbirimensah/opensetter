@@ -12,6 +12,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentType } from "react";
+import { formatBadgeCount } from "@/lib/inbox/reply-state";
 import {
   AiSetterIcon,
   DashboardIcon,
@@ -36,12 +37,14 @@ function matches(pathname: string, prefix: string) {
 interface MobileNavProps {
   onMoreClick: () => void;
   moreOpen: boolean;
+  /** Unread inbox threads in the active account. */
+  inboxUnread: number;
 }
 
 const TAB_CLASS =
   "press flex min-h-[3.25rem] w-full flex-col items-center justify-center gap-0.5 px-1 text-[0.6875rem] leading-tight tracking-[0.01em]";
 
-export default function MobileNav({ onMoreClick, moreOpen }: MobileNavProps) {
+export default function MobileNav({ onMoreClick, moreOpen, inboxUnread }: MobileNavProps) {
   const pathname = usePathname();
 
   return (
@@ -56,6 +59,7 @@ export default function MobileNav({ onMoreClick, moreOpen }: MobileNavProps) {
             matches(pathname, prefix)
           );
           const TabGlyph = tab.icon;
+          const badge = tab.href === "/inbox" ? inboxUnread : 0;
           return (
             <li key={tab.href}>
               <Link
@@ -65,7 +69,15 @@ export default function MobileNav({ onMoreClick, moreOpen }: MobileNavProps) {
                   isActive ? "font-semibold text-accent" : "text-faint active:text-foreground"
                 }`}
               >
-                <TabGlyph size={22} />
+                <span className="relative">
+                  <TabGlyph size={22} />
+                  {badge > 0 && (
+                    <span className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[0.625rem] font-semibold leading-none tabular-nums text-white ring-2 ring-background">
+                      {formatBadgeCount(badge)}
+                      <span className="sr-only"> unread</span>
+                    </span>
+                  )}
+                </span>
                 {tab.label}
               </Link>
             </li>

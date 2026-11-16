@@ -111,3 +111,11 @@ The owner asked for ManyChat-style accounts: one person can be in many accounts,
 - Team per account in Settings: invite by email (sent through Resend with the sign-in sender; the link can still be copied), change roles, remove people, revoke invites. Same rules as before: owners and admins manage, only the owner grants or removes admin rights, the owner can't be changed. Accepting an invite opens that account.
 - Pending invites are no longer accepted silently on every dashboard load for people who already have an account: they accept with the link (new accounts are still joined on their first sign-in).
 - No schema change, no migration.
+
+## 2026-11-16: Unread and unanswered in the inbox (owner request)
+
+The owner asked to see which new messages nobody has opened or answered yet.
+
+- Unread: one shared read point per conversation (`DmConversation.lastReadAt`), like a team inbox, not per user. A thread is unread while a non-deleted inbound message is newer. Opening a thread marks it read up to the newest message from the contact on screen, so a message that lands a moment later stays unread. "Mark as unread" in the thread header clears the read point for everyone and leaves the thread. Unread rows are bold with a purple dot; the Inbox item in the sidebar and the tab bar shows the count for the active account (`/api/inbox/unread-count`, polled every 20 s and refreshed on focus and after a read change).
+- Unanswered: the contact wrote after our last outbound message. Any outbound message counts as the answer, including the AI setter, flows and campaigns, because the lead did get a reply. A held AI draft does not count (nothing was sent). This replaces the old "Needs reply" chip, which only looked at the very last message. The row says how long they have been waiting, counted from their first unanswered message. Instagram's 24 h window runs from their newest message: in its last 4 hours the badge turns amber with the time left, after it closes it turns red ("window closed").
+- Migration `20261116120000_inbox_read_state` adds the column and marks every existing conversation read at deploy time, so the inbox does not open with hundreds of old unread threads. Unanswered is derived, so it applies to old threads at once.

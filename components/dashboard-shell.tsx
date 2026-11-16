@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import MobileNav from "@/components/mobile-nav";
 import Sidebar from "@/components/sidebar";
 import TopBar from "@/components/top-bar";
+import { useInboxUnreadCount } from "@/components/use-inbox-unread-count";
 import { useMediaQuery } from "@/components/inbox/use-media-query";
 import type { WorkspaceSummary } from "@/lib/workspace-summary";
 
@@ -30,6 +31,7 @@ export default function DashboardShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const inboxUnread = useInboxUnreadCount();
   // Where focus was before the drawer opened, to hand it back on close.
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -83,6 +85,7 @@ export default function DashboardShell({
         isDesktop={isDesktop}
         onClose={closeSidebar}
         workspaceName={workspaceName}
+        inboxUnread={inboxUnread}
       />
 
       {/* The scroll container holds the top bar, so content passes under
@@ -107,7 +110,7 @@ export default function DashboardShell({
         </div>
       </main>
 
-      <MobileNav onMoreClick={openSidebar} moreOpen={sidebarOpen} />
+      <MobileNav onMoreClick={openSidebar} moreOpen={sidebarOpen} inboxUnread={inboxUnread} />
     </div>
   );
 }

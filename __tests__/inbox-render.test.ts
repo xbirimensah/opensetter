@@ -227,6 +227,7 @@ describe("contact panel and list", () => {
         ],
         activeKey: null,
         heldDraftKeys: new Set<string>(),
+        now: new Date("2026-10-12T12:00:00.000Z"),
         onOpen: () => {},
       })
     );
@@ -234,5 +235,46 @@ describe("contact panel and list", () => {
     expect(html).toContain("Voice message");
     expect(html).not.toContain("[Voice message]");
     expect(html).toContain("Flow running");
+  });
+
+  it("marks unread threads and how long a contact has been waiting", () => {
+    const now = new Date("2026-10-12T12:00:00.000Z");
+    const row = (id: string, extra: Record<string, unknown>) => ({
+      id,
+      contact: { id: `p_${id}`, username: id },
+      updatedTime: "2026-10-12T10:00:00.000Z",
+      lastMessage: {
+        text: "hi",
+        kind: "text" as const,
+        fromMe: false,
+        source: "PARTICIPANT" as const,
+        sentAt: "2026-10-12T10:00:00.000Z",
+        deleted: false,
+      },
+      hasActiveFlow: false,
+      ...extra,
+    });
+    const html = renderToStaticMarkup(
+      createElement(ConversationList, {
+        conversations: [
+          row("fresh", { unread: true, unanswered: { since: "2026-10-12T09:00:00.000Z", lastInboundAt: "2026-10-12T10:00:00.000Z" } }),
+          row("closing", { unread: false, unanswered: { since: "2026-10-11T13:00:00.000Z", lastInboundAt: "2026-10-11T14:00:00.000Z" } }),
+          row("closed", { unread: false, unanswered: { since: "2026-10-10T08:00:00.000Z", lastInboundAt: "2026-10-10T08:00:00.000Z" } }),
+          row("done", { unread: false, unanswered: null }),
+        ],
+        activeKey: null,
+        heldDraftKeys: new Set<string>(),
+        now,
+        onOpen: () => {},
+      })
+    );
+    expect(html.match(/>Unread</g)).toHaveLength(1);
+    expect(html).toContain("font-bold");
+    expect(html).toContain("Waiting 3h<");
+    expect(html).toContain("Waiting 23h · 2h left");
+    expect(html).toContain("text-warning");
+    expect(html).toContain("Waiting 2d · window closed");
+    expect(html).toContain("text-error");
+    expect(html.match(/Waiting /g)?.length).toBeGreaterThanOrEqual(3);
   });
 });

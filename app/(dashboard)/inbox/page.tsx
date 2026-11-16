@@ -12,6 +12,10 @@
  *
  * Sending is subject to Instagram's 24-hour messaging window; Meta's error
  * is surfaced verbatim when it applies.
+ *
+ * Read state is shared by the team (one read point per thread): opening a
+ * thread marks it read up to the newest message on screen, "Mark as
+ * unread" clears it for everyone.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,12 +38,16 @@ import ContactPanel from "@/components/inbox/contact-panel";
 import Sheet from "@/components/inbox/sheet";
 import Lightbox, { type LightboxImage } from "@/components/inbox/lightbox";
 import { OPTIMISTIC_PREFIX } from "@/components/inbox/message-bubble";
-import { ProfileIcon } from "@/components/inbox/icons";
+import { MarkUnreadIcon, ProfileIcon } from "@/components/inbox/icons";
+import { useNow } from "@/components/inbox/use-now";
+import { notifyInboxReadChanged } from "@/components/use-inbox-unread-count";
 import { ChevronLeftIcon, InboxIcon } from "@/components/nav-icons";
 import { PRESS } from "@/components/inbox/ui";
 import { useMediaQuery } from "@/components/inbox/use-media-query";
 
 const POLL_MS = 12_000;
+/** Wait-time labels ("waiting 3h") tick this often. */
+const CLOCK_MS = 60_000;
 /** Typing pause before a search hits the server. */
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -121,6 +129,16 @@ function threadFromCache(conversationId: string): ThreadState {
   };
 }
 
+/** sentAt of the newest message from the contact on screen, if any. */
+function newestInboundAt(messages: InboxMessage[]): string | null {
+  let newest: string | null = null;
+  for (const m of messages) {
+    if (m.fromMe || m.pending || m.deletedAt || m.kind === "deleted") continue;
+    if (!newest || m.sentAt > newest) newest = m.sentAt;
+  }
+  return newest;
+}
+
 function threadUrl(accountId: string, item: { id: string }, mode: InboxMode, extra = ""): string {
   const live = mode === "live" ? "&live=1" : "";
   return `/api/inbox/conversations/${encodeURIComponent(item.id)}?instagramAccountId=${encodeURIComponent(accountId)}${live}${extra}`;
@@ -172,6 +190,10 @@ export default function InboxPage() {
   // Local edits to held drafts, keyed by draft id.
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [draftError, setDraftError] = useState<string | null>(null);
+
+  // Read point this tab last sent per thread, so a poll does not re-send it.
+  const markedReadRef = useRef<Record<string, string>>({});
+  const now = useNow(CLOCK_MS);
 
   const isWide = useMediaQuery(WIDE_QUERY);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -270,7 +292,15 @@ export default function InboxPage() {
     }
     void loadConversations(Boolean(cached.data));
     const timer = window.setInterval(() => void loadConversations(true), POLL_MS);
-    return () => window.clearInterval(timer);
+    // Back on the tab: refresh at once instead of waiting for the poll.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadConversations(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [selectedAccountId, loadConversations]);
 
   // Open the contact a deep link asked for once the list has it. When it
@@ -396,6 +426,57 @@ export default function InboxPage() {
     const timer = window.setInterval(() => void loadThread(activeId, listMode), POLL_MS);
     return () => window.clearInterval(timer);
   }, [activeId, listMode, loadThread]);
+
+  // Opening a thread marks it read for the team, up to the newest message
+  // from the contact on screen. While it stays open, newer messages that
+  // arrive are marked read as they appear.
+  const openUnread = Boolean(active?.unread);
+  const shownThreadId = thread.conversationId === activeId && !thread.loading ? activeId : null;
+  const shownNewestInbound = shownThreadId ? newestInboundAt(thread.messages) : null;
+  useEffect(() => {
+    if (!shownThreadId || !shownNewestInbound || listMode !== "mirror") return;
+    const sent = markedReadRef.current[shownThreadId];
+    if (sent && sent >= shownNewestInbound) return;
+    markedReadRef.current[shownThreadId] = shownNewestInbound;
+    // A thread opened as read only needs its read point remembered here.
+    if (!sent && !openUnread) return;
+    // Optimistic: the row loses its bold and dot at once.
+    setConversations((prev) => prev.map((c) => (c.id === shownThreadId ? { ...c, unread: false } : c)));
+    void fetch(`/api/inbox/conversations/${encodeURIComponent(shownThreadId)}/read`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seenUntil: shownNewestInbound }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        notifyInboxReadChanged();
+      })
+      .catch(() => {
+        // Not marked: let the next open or poll try again.
+        delete markedReadRef.current[shownThreadId];
+      });
+  }, [shownThreadId, shownNewestInbound, openUnread, listMode]);
+
+  async function markUnread() {
+    if (!active) return;
+    const conversationId = active.id;
+    try {
+      const res = await fetch(`/api/inbox/conversations/${encodeURIComponent(conversationId)}/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ read: false }),
+      });
+      const payload = await res.json();
+      if (!payload.success) return;
+      delete markedReadRef.current[conversationId];
+      setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unread: true } : c)));
+      notifyInboxReadChanged();
+      // Leave the thread, or opening it would mark it read again at once.
+      closeConversation();
+    } catch {
+      // Nothing changed; the button can be pressed again.
+    }
+  }
 
   async function loadOlder() {
     const conversationId = thread.conversationId;
@@ -662,6 +743,7 @@ export default function InboxPage() {
                 conversations={conversations}
                 activeKey={activeKey}
                 heldDraftKeys={heldDraftKeys}
+                now={now}
                 onOpen={openConversation}
               />
             )}
@@ -709,6 +791,17 @@ export default function InboxPage() {
                     </select>
                   );
                 })()}
+                {listMode === "mirror" && (
+                  <button
+                    type="button"
+                    onClick={() => void markUnread()}
+                    aria-label="Mark as unread"
+                    title="Mark as unread"
+                    className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fill hover:text-foreground sm:min-h-8 sm:min-w-8 ${PRESS}`}
+                  >
+                    <MarkUnreadIcon />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={toggleProfile}

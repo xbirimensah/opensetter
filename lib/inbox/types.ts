@@ -55,6 +55,22 @@ export interface InboxConversationItem {
   hasActiveFlow: boolean;
   /** Contact tags (mirror mode only). */
   tags?: string[];
+  /** An inbound message is newer than the team's read point (mirror mode only). */
+  unread?: boolean;
+  /** The contact wrote after our last reply (mirror mode only). */
+  unanswered?: InboxUnanswered | null;
+}
+
+/** A contact waiting for a reply. */
+export interface InboxUnanswered {
+  /** First inbound message after our last reply: the wait started here. */
+  since: string;
+  /** Newest inbound message: Instagram's 24h window runs from here. */
+  lastInboundAt: string;
+}
+
+export interface InboxUnreadCountResponse {
+  count: number;
 }
 
 export interface InboxConversationsResponse {

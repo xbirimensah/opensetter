@@ -5,6 +5,8 @@ import { getConversations, MetaApiError } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { ACTIVE_RUN_STATUSES, coerceKind } from "@/lib/inbox/server";
 import { conversationWhere, hasActiveFilter, parseContactFilter } from "@/lib/inbox/filters";
+import { loadReplyStats, unreadConversationIds } from "@/lib/inbox/read-state";
+import { isUnread, unansweredState } from "@/lib/inbox/reply-state";
 import type {
   InboxConversationItem,
   InboxConversationsResponse,
@@ -15,7 +17,7 @@ import type {
 const LIST_LIMIT = 200;
 /** Threads matched by a search before the newest LIST_LIMIT are kept. */
 const SEARCH_CANDIDATES_MAX = 5_000;
-/** "Needs reply" is decided on the last message, so look further back. */
+/** "Unanswered" is decided per thread after the query, so look further back. */
 const NEEDS_REPLY_SCAN = 1_000;
 /** Distinct tags are read from this many tagged contacts at most. */
 const TAG_SCAN_MAX = 2_000;
@@ -36,10 +38,14 @@ export async function GET(request: NextRequest) {
   try {
     // A search narrows the threads first; the list then shows the newest
     // matches, exactly like the unfiltered inbox.
+    // "Unread" compares message times with the thread's read point, which
+    // the where clause cannot, so it narrows by id.
+    const unreadIds = filter.status === "unread" ? await unreadConversationIds(account.id) : null;
+    const where = conversationWhere(account.id, filter, { searchMessages: true });
     const candidateIds = filtered
       ? (
           await prisma.dmConversation.findMany({
-            where: conversationWhere(account.id, filter, { searchMessages: true }),
+            where: unreadIds ? { AND: [where, { id: { in: unreadIds } }] } : where,
             select: { id: true },
             take: SEARCH_CANDIDATES_MAX,
           })
@@ -61,7 +67,7 @@ export async function GET(request: NextRequest) {
     }
 
     const ids = latest.map((row) => row.conversationId);
-    const [conversations, lastMessages] = await Promise.all([
+    const [conversations, lastMessages, replyStats] = await Promise.all([
       prisma.dmConversation.findMany({
         where: { id: { in: ids }, instagramAccountId: account.id },
         select: {
@@ -69,6 +75,7 @@ export async function GET(request: NextRequest) {
           participantId: true,
           participantUsername: true,
           tags: true,
+          lastReadAt: true,
           flowRuns: {
             where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
             take: 1,
@@ -95,6 +102,7 @@ export async function GET(request: NextRequest) {
           sentAt: true,
         },
       }),
+      loadReplyStats(ids),
     ]);
 
     // Ties on sentAt resolve to the last row by id (ordered ascending above).
@@ -105,6 +113,7 @@ export async function GET(request: NextRequest) {
       const conversation = byId.get(id);
       if (!conversation) return [];
       const last = lastByConversation.get(id);
+      const stats = replyStats.get(id);
       const hasAttachments = Array.isArray(last?.attachments) && last.attachments.length > 0;
       return [
         {
@@ -126,15 +135,15 @@ export async function GET(request: NextRequest) {
             : null,
           hasActiveFlow: conversation.flowRuns.length > 0,
           tags: conversation.tags,
+          unread: isUnread(stats?.lastInboundAt ?? null, conversation.lastReadAt),
+          unanswered: stats ? unansweredState(stats) : null,
         },
       ];
     });
 
-    // Needs reply: the contact wrote last.
+    // Unanswered: the contact wrote after our last reply.
     const listed = (
-      filter.status === "needs_reply"
-        ? items.filter((item) => item.lastMessage && !item.lastMessage.fromMe && !item.lastMessage.deleted)
-        : items
+      filter.status === "needs_reply" ? items.filter((item) => item.unanswered) : items
     ).slice(0, LIST_LIMIT);
 
     const tagged = await prisma.dmConversation.findMany({
