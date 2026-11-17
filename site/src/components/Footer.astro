@@ -1,5 +1,6 @@
 ---
 import GitHubMark from "./GitHubMark.astro";
+import PoweredBy from "./PoweredBy.astro";
 import { FOOTER_GROUPS, GITHUB_URL } from "../lib/links";
 ---
 <footer class="border-t border-border">
@@ -31,5 +32,8 @@ import { FOOTER_GROUPS, GITHUB_URL } from "../lib/links";
         </nav>
       ))}
     </div>
+  </div>
+  <div class="container-site pb-10">
+    <PoweredBy />
   </div>
 </footer>

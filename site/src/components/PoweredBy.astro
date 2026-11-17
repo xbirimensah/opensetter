@@ -1,0 +1,11 @@
+---
+/* Optional operator credit, set at build time with PUBLIC_POWERED_BY_LABEL
+   and PUBLIC_POWERED_BY_URL (site/.env). Renders nothing when unset. */
+const label = import.meta.env.PUBLIC_POWERED_BY_LABEL;
+const url = import.meta.env.PUBLIC_POWERED_BY_URL;
+---
+{label && (
+  <p class="text-sm text-muted">
+    Powered by {url ? <a href={url} target="_blank" rel="noopener" class="underline underline-offset-2 hover:text-white">{label}</a> : label}
+  </p>
+)}

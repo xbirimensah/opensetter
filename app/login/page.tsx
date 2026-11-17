@@ -7,6 +7,7 @@ import { clientIp, isThrottled, LOGIN_THROTTLE_MINUTES, registerAttempt } from "
 import { safeCallbackUrl } from "@/lib/safe-redirect";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { ChevronRightIcon } from "@/components/nav-icons";
+import PoweredBy from "@/components/powered-by";
 
 export const metadata = {
   title: "Login - OpenSetter",
@@ -200,6 +201,7 @@ export default async function LoginPage({
             </>
           )}
         </div>
+        <PoweredBy className="mt-10 text-center" />
       </div>
     </div>
   );

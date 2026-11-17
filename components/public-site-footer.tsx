@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PoweredBy from "@/components/powered-by";
 import { GitHubMark } from "@/components/public-site-icons";
 import { GITHUB_URL, SITE_FOOTER_GROUPS } from "@/components/public-site-links";
 
@@ -42,6 +43,9 @@ export default function PublicSiteFooter() {
             </nav>
           ))}
         </div>
+      </div>
+      <div className="site-container pb-10">
+        <PoweredBy />
       </div>
     </footer>
   );
