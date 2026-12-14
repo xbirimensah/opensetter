@@ -8,6 +8,20 @@ import {
   recordFollowerSnapshot,
 } from "@/lib/reports/follower-history";
 
+/** Instagram handles change; the ID does not. Keep the name shown in the app current. */
+async function followRename(
+  account: { id: string; workspaceId: string; username: string },
+  username: string | undefined
+) {
+  if (!username || username === account.username) return;
+  await prisma.instagramAccount.update({ where: { id: account.id }, data: { username } });
+  // Only a name that still is the old handle: a name someone chose stays.
+  await prisma.workspace.updateMany({
+    where: { id: account.workspaceId, name: `@${account.username}` },
+    data: { name: `@${username}` },
+  });
+}
+
 /**
  * Records one follower total per connected account per day.
  *
@@ -37,7 +51,8 @@ export async function GET(request: NextRequest) {
   for (const account of accounts) {
     try {
       const token = decryptToken(account.accessToken);
-      const info = await getUserInfo(token);
+      const info = await getUserInfo(token, account.instagramId);
+      await followRename(account, info.username);
 
       if (typeof info.followers_count !== "number") {
         failures.push({

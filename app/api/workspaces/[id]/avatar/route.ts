@@ -24,12 +24,12 @@ function notFound() {
   return new NextResponse(null, { status: 404, headers: { "Cache-Control": "no-store" } });
 }
 
-async function pictureUrl(account: { id: string; accessToken: string }): Promise<string | null> {
+async function pictureUrl(account: { id: string; instagramId: string; accessToken: string }): Promise<string | null> {
   const hit = cache.get(account.id);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.url;
   let url: string | null = null;
   try {
-    url = (await getUserInfo(decryptToken(account.accessToken))).profile_picture_url ?? null;
+    url = (await getUserInfo(decryptToken(account.accessToken), account.instagramId)).profile_picture_url ?? null;
   } catch (error) {
     console.warn("[Account avatar] Profile lookup failed:", error instanceof Error ? error.message : error);
   }
@@ -53,7 +53,7 @@ export async function GET(_request: NextRequest, { params }: RouteProps) {
   const account = await prisma.instagramAccount.findFirst({
     where: { workspaceId },
     orderBy: { connectedAt: "asc" },
-    select: { id: true, accessToken: true },
+    select: { id: true, instagramId: true, accessToken: true },
   });
   if (!account) return notFound();
 

@@ -1,7 +1,25 @@
 import { getMetaGraphApiVersion, requireEnv } from "@/lib/env";
 
-function instagramGraphBase() {
-  return `https://graph.instagram.com/${getMetaGraphApiVersion()}`;
+/**
+ * Meta apps created since late 2026 only offer Unified Login: their tokens are
+ * Facebook tokens ("EAA...") and work on graph.facebook.com. Tokens from
+ * Instagram Login (older apps) work on graph.instagram.com. Both kinds can be
+ * connected side by side, so the host follows the token.
+ */
+export function isUnifiedLoginToken(accessToken: string): boolean {
+  return accessToken.startsWith("EAA");
+}
+
+function graphBase(accessToken: string) {
+  const host = isUnifiedLoginToken(accessToken) ? "graph.facebook.com" : "graph.instagram.com";
+  return `https://${host}/${getMetaGraphApiVersion()}`;
+}
+
+/** The account's own node. `/me` only means the Instagram account with Instagram Login. */
+function ownAccountUrl(accessToken: string, instagramId?: string) {
+  if (!isUnifiedLoginToken(accessToken)) return `${graphBase(accessToken)}/me`;
+  if (!instagramId) throw new Error("A Unified Login token needs the Instagram account ID");
+  return `${graphBase(accessToken)}/${instagramId}`;
 }
 
 // Meta documents the token endpoints without a version segment.
@@ -160,7 +178,7 @@ export async function sendPrivateReply(
   message: string
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -192,7 +210,7 @@ export async function sendPrivateReplyWithButton(
   payload: string
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -235,7 +253,7 @@ export async function sendDirectMessageWithButton(
   payload: string
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -274,7 +292,7 @@ export async function getUserFollowStatus(
   accessToken: string,
   recipientId: string
 ): Promise<boolean | null> {
-  const url = new URL(`${instagramGraphBase()}/${recipientId}`);
+  const url = new URL(`${graphBase(accessToken)}/${recipientId}`);
   url.searchParams.set("fields", "is_user_follow_business");
 
   try {
@@ -320,7 +338,7 @@ export async function sendPrivateReplyWithLinkButton(
   buttons: LinkButton[]
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -357,7 +375,7 @@ export async function sendDirectMessage(
   message: string
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -386,7 +404,7 @@ export async function sendDirectMessageWithLinkButton(
   buttons: LinkButton[]
 ): Promise<{ recipient_id: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -427,7 +445,7 @@ export async function sendMessage(
   message: Record<string, unknown>
 ): Promise<{ recipient_id?: string; message_id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/messages`,
+    `${graphBase(accessToken)}/${instagramAccountId}/messages`,
     {
       method: "POST",
       headers: {
@@ -446,7 +464,7 @@ export async function getMessagingUserProfile(
   accessToken: string,
   igsid: string
 ): Promise<{ name?: string; username?: string } | null> {
-  const url = new URL(`${instagramGraphBase()}/${igsid}`);
+  const url = new URL(`${graphBase(accessToken)}/${igsid}`);
   url.searchParams.set("fields", "name,username");
   try {
     const response = await metaFetch(url.toString(), {
@@ -469,7 +487,7 @@ export async function sendCommentReply(
   message: string
 ): Promise<{ id: string }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${commentId}/replies`,
+    `${graphBase(accessToken)}/${commentId}/replies`,
     {
       method: "POST",
       headers: {
@@ -487,7 +505,7 @@ export async function getMediaComments(
   accessToken: string,
   mediaId: string
 ): Promise<InstagramComment[]> {
-  const url = new URL(`${instagramGraphBase()}/${mediaId}/comments`);
+  const url = new URL(`${graphBase(accessToken)}/${mediaId}/comments`);
   url.searchParams.set("fields", "id,text,from,timestamp");
   url.searchParams.set("access_token", accessToken);
 
@@ -515,7 +533,7 @@ export async function getRecentMediaComments(
 ): Promise<InstagramComment[]> {
   const results: InstagramComment[] = [];
 
-  const first = new URL(`${instagramGraphBase()}/${mediaId}/comments`);
+  const first = new URL(`${graphBase(accessToken)}/${mediaId}/comments`);
   first.searchParams.set("fields", "id,text,timestamp,from,replies{from}");
   first.searchParams.set("order", "reverse_chronological");
   first.searchParams.set("limit", "50");
@@ -580,7 +598,7 @@ export async function getConversations(
   accessToken: string,
   igUserId: string
 ): Promise<InstagramConversation[]> {
-  const url = new URL(`${instagramGraphBase()}/${igUserId}/conversations`);
+  const url = new URL(`${graphBase(accessToken)}/${igUserId}/conversations`);
   url.searchParams.set("platform", "instagram");
   url.searchParams.set(
     "fields",
@@ -610,7 +628,7 @@ export async function getConversationMessages(
   accessToken: string,
   conversationId: string
 ): Promise<InstagramMessage[]> {
-  const url = new URL(`${instagramGraphBase()}/${conversationId}`);
+  const url = new URL(`${graphBase(accessToken)}/${conversationId}`);
   url.searchParams.set("fields", `messages{${CONVERSATION_MESSAGE_FIELDS}}`);
   url.searchParams.set("access_token", accessToken);
 
@@ -621,11 +639,19 @@ export async function getConversationMessages(
   return data.messages?.data ?? [];
 }
 
-export async function getUserInfo(accessToken: string): Promise<InstagramUser> {
-  const url = new URL(`${instagramGraphBase()}/me`);
+/** `user_id` only exists with Instagram Login; with Unified Login `id` already is that ID. */
+function identityFields(accessToken: string) {
+  return isUnifiedLoginToken(accessToken) ? "id,username,name" : "id,user_id,username,name";
+}
+
+export async function getUserInfo(
+  accessToken: string,
+  instagramId?: string
+): Promise<InstagramUser> {
+  const url = new URL(ownAccountUrl(accessToken, instagramId));
   url.searchParams.set(
     "fields",
-    "id,user_id,username,name,profile_picture_url,followers_count"
+    `${identityFields(accessToken)},profile_picture_url,followers_count`
   );
   url.searchParams.set("access_token", accessToken);
 
@@ -638,9 +664,12 @@ export async function getUserInfo(accessToken: string): Promise<InstagramUser> {
  * rejects /me for some accounts when insight-style fields such as
  * followers_count are asked for in the same call.
  */
-export async function getAccountIdentity(accessToken: string): Promise<InstagramUser> {
-  const url = new URL(`${instagramGraphBase()}/me`);
-  url.searchParams.set("fields", "id,user_id,username,name");
+export async function getAccountIdentity(
+  accessToken: string,
+  instagramId?: string
+): Promise<InstagramUser> {
+  const url = new URL(ownAccountUrl(accessToken, instagramId));
+  url.searchParams.set("fields", identityFields(accessToken));
   url.searchParams.set("access_token", accessToken);
 
   const response = await metaFetch(url.toString());
@@ -655,9 +684,10 @@ const MEDIA_PAGE_SIZE = 100;
 
 export async function getUserMedia(
   accessToken: string,
-  limit = 25
+  limit = 25,
+  instagramId?: string
 ): Promise<InstagramMedia[]> {
-  const url = new URL(`${instagramGraphBase()}/me/media`);
+  const url = new URL(`${ownAccountUrl(accessToken, instagramId)}/media`);
   url.searchParams.set("fields", MEDIA_FIELDS);
   url.searchParams.set("limit", limit.toString());
   url.searchParams.set("access_token", accessToken);
@@ -675,11 +705,12 @@ export async function getUserMedia(
  */
 export async function getAllUserMedia(
   accessToken: string,
-  max = 500
+  max = 500,
+  instagramId?: string
 ): Promise<InstagramMedia[]> {
   const results: InstagramMedia[] = [];
 
-  const first = new URL(`${instagramGraphBase()}/me/media`);
+  const first = new URL(`${ownAccountUrl(accessToken, instagramId)}/media`);
   first.searchParams.set("fields", MEDIA_FIELDS);
   first.searchParams.set("limit", String(Math.min(MEDIA_PAGE_SIZE, max)));
   first.searchParams.set("access_token", accessToken);
@@ -712,7 +743,7 @@ export async function getMediaInsights(
   mediaId: string,
   metrics: string[]
 ): Promise<InstagramMediaInsights> {
-  const url = new URL(`${instagramGraphBase()}/${mediaId}/insights`);
+  const url = new URL(`${graphBase(accessToken)}/${mediaId}/insights`);
   url.searchParams.set("metric", metrics.join(","));
   url.searchParams.set("access_token", accessToken);
 
@@ -762,7 +793,7 @@ export async function getFollowerCountSeries(
   const until = Math.floor(Date.now() / 1000);
   const since = until - (span - 1) * 86_400;
 
-  const url = new URL(`${instagramGraphBase()}/${instagramAccountId}/insights`);
+  const url = new URL(`${graphBase(accessToken)}/${instagramAccountId}/insights`);
   url.searchParams.set("metric", "follower_count");
   url.searchParams.set("period", "day");
   url.searchParams.set("since", String(since));
@@ -818,6 +849,9 @@ export async function getLongLivedToken(
 export async function refreshLongLivedToken(
   longLivedToken: string
 ): Promise<{ accessToken: string; expiresIn: number }> {
+  if (isUnifiedLoginToken(longLivedToken)) {
+    throw new Error("System user tokens are renewed in Meta Business settings, then reconnected");
+  }
   const url = new URL(`${INSTAGRAM_TOKEN_BASE}/refresh_access_token`);
   url.searchParams.set("grant_type", "ig_refresh_token");
   url.searchParams.set("access_token", longLivedToken);
@@ -836,7 +870,7 @@ export async function subscribeInstagramAccountToWebhooks(
   accessToken: string
 ): Promise<{ success: boolean }> {
   const response = await metaFetch(
-    `${instagramGraphBase()}/${instagramAccountId}/subscribed_apps`,
+    `${graphBase(accessToken)}/${instagramAccountId}/subscribed_apps`,
     {
       method: "POST",
       headers: {
