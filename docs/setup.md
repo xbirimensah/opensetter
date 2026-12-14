@@ -139,6 +139,8 @@ The Instagram app ID is not the same number as the Facebook App ID shown on the 
 
 OpenSetter verifies webhook signatures against both `FACEBOOK_APP_SECRET` and `INSTAGRAM_APP_SECRET`, so you do not have to guess which one Meta signs with. Set both.
 
+Moving to a different Meta app later? Put the new app's values in the three variables and the old app's two secrets in `META_APP_SECRETS_PREVIOUS` (comma-separated). Connected accounts keep working through the old app, new connections use the new one. Remove the old secrets once every account has been reconnected.
+
 ### Step 6: Add your Instagram account as a tester, and accept the invite
 
 This is the step people miss, and it produces the error "Insufficient Developer Role" on the Instagram login screen. In development, only accounts that have a role on your app can connect. Even your own account has to be added and accept.

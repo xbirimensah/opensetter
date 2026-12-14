@@ -59,6 +59,34 @@ describe("verifyWebhookSignature", () => {
   });
 });
 
+describe("verifyWebhookSignature with a previous Meta app", () => {
+  const payload = '{"object":"instagram","entry":[]}';
+  const sign = (secret: string) =>
+    "sha256=" + createHmac("sha256", secret).update(payload).digest("hex");
+
+  beforeEach(() => {
+    vi.stubEnv("INSTAGRAM_APP_SECRET", "new_instagram_secret");
+    vi.stubEnv("META_APP_SECRETS_PREVIOUS", "old_facebook_secret, old_instagram_secret");
+  });
+
+  it("accepts webhooks signed by the current app and by each previous app secret", () => {
+    expect(verifyWebhookSignature(payload, sign("new_instagram_secret"))).toBe(true);
+    expect(verifyWebhookSignature(payload, sign("old_facebook_secret"))).toBe(true);
+    expect(verifyWebhookSignature(payload, sign("old_instagram_secret"))).toBe(true);
+  });
+
+  it("still rejects unknown secrets and empty list entries", () => {
+    vi.stubEnv("META_APP_SECRETS_PREVIOUS", "old_facebook_secret,, ");
+    expect(verifyWebhookSignature(payload, sign("someone_else"))).toBe(false);
+    expect(verifyWebhookSignature(payload, sign(" "))).toBe(false);
+  });
+
+  it("rejects the old app once its secrets are removed", () => {
+    vi.stubEnv("META_APP_SECRETS_PREVIOUS", "");
+    expect(verifyWebhookSignature(payload, sign("old_facebook_secret"))).toBe(false);
+  });
+});
+
 describe("parseCommentEvents", () => {
   it("should parse a valid comment event", () => {
     const payload = {

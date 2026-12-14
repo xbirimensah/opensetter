@@ -5,6 +5,19 @@ import {
   type DmMessageKind,
 } from "@/lib/meta/attachments";
 
+/**
+ * Moving to another Meta app: accounts connected through the old app keep
+ * their token, and the old app keeps signing their webhooks. Its secrets go
+ * into META_APP_SECRETS_PREVIOUS (comma-separated) until every account is
+ * reconnected. New connections always use INSTAGRAM_APP_ID/_SECRET.
+ */
+function previousAppSecrets(): string[] {
+  return (process.env.META_APP_SECRETS_PREVIOUS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 export function verifyWebhookSignature(
   payload: string,
   signature: string | null
@@ -18,6 +31,7 @@ export function verifyWebhookSignature(
   const secrets = [
     process.env.FACEBOOK_APP_SECRET,
     process.env.INSTAGRAM_APP_SECRET,
+    ...previousAppSecrets(),
   ].filter((s): s is string => Boolean(s));
 
   if (secrets.length === 0) {
