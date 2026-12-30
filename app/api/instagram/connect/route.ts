@@ -1,33 +1,38 @@
 import { NextResponse } from "next/server";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
-import { getBaseUrl, getMissingInstagramOAuthEnv } from "@/lib/env";
-import { createOAuthState, getAuthorizationUrl } from "@/lib/meta/oauth";
+import { getBaseUrl } from "@/lib/env";
+import {
+  getLoginMethod,
+  getMissingLoginEnv,
+  getRedirectUri,
+  getUnifiedAuthorizationUrl,
+} from "@/lib/instagram/login-config";
+import { createLoginState, LOGIN_COOKIE, loginCookieOptions } from "@/lib/instagram/login-state";
+import { getAuthorizationUrl } from "@/lib/meta/oauth";
 
+function toApp(path: string) {
+  return NextResponse.redirect(new URL(path, getBaseUrl()));
+}
+
+/** Starts the login: remembers this browser and sends the person to Meta. */
 export async function GET() {
   const context = await getCurrentWorkspaceContext();
-  if (!context) {
-    return NextResponse.redirect(`${getBaseUrl()}/login`);
-  }
-  if (!canManageWorkspace(context.role)) {
-    return NextResponse.redirect(`${getBaseUrl()}/settings?instagram=forbidden`);
-  }
+  if (!context) return toApp("/login");
+  if (!canManageWorkspace(context.role)) return toApp("/settings?instagram=forbidden");
 
-  // getAuthorizationUrl and createOAuthState call requireEnv, which throws.
   // Without this check an incomplete .env surfaces as a 500 on a plain <a>
   // navigation, which reads to the user as the button doing nothing at all.
-  const missingEnv = getMissingInstagramOAuthEnv();
-  if (missingEnv.length > 0) {
-    return NextResponse.redirect(
-      `${getBaseUrl()}/settings?instagram=misconfigured&missing=${encodeURIComponent(
-        missingEnv.join(",")
-      )}`
-    );
-  }
+  if (getMissingLoginEnv().length > 0) return toApp("/settings?instagram=misconfigured");
 
-  const redirectUri = `${getBaseUrl()}/api/instagram/callback`;
-  const state = createOAuthState(context.workspaceId);
+  const { state, nonce } = createLoginState({ workspaceId: context.workspaceId, userId: context.userId });
   // One person often runs several Instagram accounts (one per OpenSetter
-  // account): always make Instagram ask which one to log in with, or it
-  // silently reuses whichever is logged in on instagram.com.
-  return NextResponse.redirect(getAuthorizationUrl(redirectUri, state, { forceReauth: true }));
+  // account), so both logins ask which one instead of silently reusing
+  // whoever is signed in.
+  const target =
+    getLoginMethod() === "unified"
+      ? getUnifiedAuthorizationUrl(state)
+      : getAuthorizationUrl(getRedirectUri(), state, { forceReauth: true });
+  const response = NextResponse.redirect(target);
+  response.cookies.set(LOGIN_COOKIE, nonce, loginCookieOptions());
+  return response;
 }

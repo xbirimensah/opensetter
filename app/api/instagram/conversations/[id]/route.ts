@@ -34,7 +34,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
     workspaceId,
     request.nextUrl.searchParams.get("instagramAccountId")
   );
-  if (!account) {
+  if (!account?.accessToken) {
     return NextResponse.json(
       { success: false, error: "Instagram account not connected." },
       { status: 400 }

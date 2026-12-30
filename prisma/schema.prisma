@@ -10,18 +10,18 @@ datasource db {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
+  id                String    @id @default(cuid())
+  name              String?
+  email             String?   @unique
+  emailVerified     DateTime?
+  image             String?
   /// scrypt hash for email + password login (lib/password.ts). Null until
   /// the user sets a password in Settings; email links work either way.
   passwordHash      String?
   /// Sessions signed in before this moment end (lib/auth.ts jwt callback).
   passwordUpdatedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   accounts         Account[]
   sessions         Session[]
@@ -96,6 +96,7 @@ model Workspace {
   webhookEndpoints      WebhookEndpoint[]
   apiKeys               ApiKey[]
   mcpConnections        McpConnection[]
+  instagramLogins       PendingInstagramLogin[]
 
   @@index([ownerId])
 }
@@ -148,6 +149,27 @@ model InstagramAccount {
   connectedAt       DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
+  /// How the account was connected (lib/instagram/login-config.ts). Null for
+  /// accounts connected before this column or by hand.
+  loginMethod          String?
+  /// The Meta app the token belongs to; only that app can renew it.
+  metaAppId            String?
+  /// Permissions Meta granted. Empty when unknown.
+  grantedScopes        String[]  @default([])
+  /// The linked Facebook Page, when the login gave access to it.
+  facebookPageId       String?
+  /// Set on disconnect: the token is gone, flows and chats stay.
+  disconnectedAt       DateTime?
+  /// Last signed webhook from Meta since the account was (re)connected.
+  /// Comments and DMs found by polling do not count.
+  lastCommentEventAt   DateTime?
+  lastMessageEventAt   DateTime?
+  /// Set while the token could not be renewed.
+  tokenRefreshFailedAt DateTime?
+  /// Result of the last connection check (lib/instagram/connection-check.ts).
+  connectionCheck      Json?
+  connectionCheckedAt  DateTime?
+
   workspace          Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   automations        Automation[]
   dmLogs             DmLog[]
@@ -161,6 +183,28 @@ model InstagramAccount {
   flows              Flow[]
 
   @@index([workspaceId])
+}
+
+/// A finished Meta login that shared several Instagram accounts, kept for a
+/// few minutes until the person picks one. The token never leaves the server.
+model PendingInstagramLogin {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  userId         String
+  /// Encrypted like InstagramAccount.accessToken.
+  accessToken    String
+  tokenExpiresAt DateTime?
+  metaAppId      String?
+  grantedScopes  String[]  @default([])
+  /// [{ id, username }] as Meta listed them.
+  accounts       Json
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([expiresAt])
 }
 
 /// Daily follower total for one account. Instagram only retains ~30 days of

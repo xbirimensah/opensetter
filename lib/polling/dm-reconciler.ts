@@ -223,7 +223,7 @@ async function sweepAccount(
 /** Sweep every connected account that has the AI setter configured. */
 export async function reconcileDms(): Promise<SweepStats> {
   const accounts = await prisma.instagramAccount.findMany({
-    where: { aiSetterConfig: { isNot: null } },
+    where: { aiSetterConfig: { isNot: null }, accessToken: { not: "" } },
     select: { id: true, instagramId: true, accessToken: true },
   });
 
@@ -263,6 +263,7 @@ export async function reconcileDms(): Promise<SweepStats> {
  */
 export async function backfillMirror(maxThreads = 50): Promise<SweepStats> {
   const accounts = await prisma.instagramAccount.findMany({
+    where: { accessToken: { not: "" } },
     select: { id: true, instagramId: true, accessToken: true },
   });
   const stats: SweepStats = { accounts: accounts.length, backfilled: 0, enqueued: 0 };

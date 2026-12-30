@@ -3,7 +3,6 @@ import {
   createDecipheriv,
   createHmac,
   randomBytes,
-  timingSafeEqual,
 } from "crypto";
 import { getEncryptionKeyHex, requireEnv } from "@/lib/env";
 
@@ -12,62 +11,6 @@ const INSTAGRAM_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
-const STATE_MAX_AGE_MS = 10 * 60 * 1000;
-
-interface OAuthStatePayload {
-  workspaceId: string;
-  ts: number;
-}
-
-function base64UrlEncode(value: string): string {
-  return Buffer.from(value).toString("base64url");
-}
-
-function base64UrlDecode(value: string): string {
-  return Buffer.from(value, "base64url").toString("utf8");
-}
-
-function signState(payload: string): string {
-  return createHmac("sha256", requireEnv("NEXTAUTH_SECRET"))
-    .update(payload)
-    .digest("base64url");
-}
-
-export function createOAuthState(workspaceId: string): string {
-  const payload = base64UrlEncode(
-    JSON.stringify({ workspaceId, ts: Date.now() } satisfies OAuthStatePayload)
-  );
-  return `${payload}.${signState(payload)}`;
-}
-
-export function verifyOAuthState(state: string | null): OAuthStatePayload | null {
-  if (!state) return null;
-
-  const [payload, signature] = state.split(".");
-  if (!payload || !signature) return null;
-
-  const expected = signState(payload);
-  const signatureBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
-
-  if (
-    signatureBuffer.length !== expectedBuffer.length ||
-    !timingSafeEqual(signatureBuffer, expectedBuffer)
-  ) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(base64UrlDecode(payload)) as OAuthStatePayload;
-    if (!parsed.workspaceId || Date.now() - parsed.ts > STATE_MAX_AGE_MS) {
-      return null;
-    }
-
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 export function getAuthorizationUrl(
   redirectUri: string,
@@ -93,7 +36,7 @@ export function getAuthorizationUrl(
 export async function exchangeCodeForToken(
   code: string,
   redirectUri: string
-): Promise<{ accessToken: string; userId: string }> {
+): Promise<{ accessToken: string; userId: string; permissions: string[] }> {
   const body = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     client_secret: requireEnv("INSTAGRAM_APP_SECRET"),
@@ -110,17 +53,18 @@ export async function exchangeCodeForToken(
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(
-      `Token exchange failed: ${error.error_message || JSON.stringify(error)}`
-    );
+    const error = await response.json().catch(() => null);
+    throw new Error(`Token exchange failed: ${error?.error_message ?? `HTTP ${response.status}`}`);
   }
 
-  const data = await response.json();
-  return {
-    accessToken: data.access_token,
-    userId: String(data.user_id),
-  };
+  // Meta documents { data: [{ ... }] }; older apps still get the bare object.
+  const answer = await response.json();
+  const data = Array.isArray(answer.data) ? answer.data[0] : answer;
+  if (!data?.access_token) throw new Error("Instagram answered without an access token");
+  const permissions: string[] = Array.isArray(data.permissions)
+    ? data.permissions.map(String)
+    : String(data.permissions ?? "").split(",").filter(Boolean);
+  return { accessToken: data.access_token, userId: String(data.user_id), permissions };
 }
 
 /**

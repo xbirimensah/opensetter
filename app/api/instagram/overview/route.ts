@@ -110,7 +110,7 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("instagramAccountId")
   );
 
-  if (!account) {
+  if (!account?.accessToken) {
     return NextResponse.json(
       {
         success: false,
