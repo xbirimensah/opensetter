@@ -7,7 +7,8 @@
 import type { Prisma } from "@/app/generated/prisma/client";
 import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db/client";
-import { canManageWorkspace, type WorkspaceContext } from "@/lib/workspace-access";
+import type { WorkspaceContext } from "@/lib/workspace-access";
+import { canManageWorkspace } from "@/lib/workspace-role";
 
 export interface EndedIntegrations {
   keyIds: string[];
@@ -56,7 +57,8 @@ export async function auditEndedIntegrations(
 /**
  * Run a write only while the caller still manages the workspace; null when
  * they no longer do. The lock on their membership makes a removal wait for
- * this write (and then end it too), or this write see the removal.
+ * this write (and then end it too), or this write see the removal. Not FOR
+ * SHARE: shared locks let steady writes hold a removal up forever.
  */
 export async function writeAsManager<T>(
   context: Pick<WorkspaceContext, "workspaceId" | "userId">,
@@ -66,7 +68,7 @@ export async function writeAsManager<T>(
     const [membership] = await tx.$queryRaw<Array<{ role: WorkspaceContext["role"] }>>`
       SELECT "role"::text AS "role" FROM "WorkspaceMember"
       WHERE "workspaceId" = ${context.workspaceId} AND "userId" = ${context.userId}
-      FOR SHARE`;
+      FOR NO KEY UPDATE`;
     return membership && canManageWorkspace(membership.role) ? write(tx) : null;
   });
 }

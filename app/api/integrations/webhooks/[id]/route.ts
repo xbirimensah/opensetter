@@ -28,9 +28,11 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
   const { workspaceId, userId } = access.context;
   const { url } = parsed.data;
   const count = await writeAsManager({ workspaceId, userId }, async (tx) => {
+    const [current] = await tx.$queryRaw<Array<{ url: string }>>`
+      SELECT "url" FROM "WebhookEndpoint" WHERE "id" = ${id} AND "workspaceId" = ${workspaceId} FOR UPDATE`;
     // A new address belongs to whoever set it; sending the old one again changes nothing.
-    if (url) await tx.webhookEndpoint.updateMany({ where: { id, workspaceId, url: { not: url } }, data: { urlSetById: userId } });
-    return (await tx.webhookEndpoint.updateMany({ where: { id, workspaceId }, data: parsed.data })).count;
+    const urlSetBy = url && current && url !== current.url ? { urlSetById: userId } : {};
+    return (await tx.webhookEndpoint.updateMany({ where: { id, workspaceId }, data: { ...parsed.data, ...urlSetBy } })).count;
   });
   if (count === null) return notManager();
   if (count === 0) return notFound();

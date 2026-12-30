@@ -195,11 +195,88 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
         postHook(req("POST", { url: "https://admin.example.com/late", events: ["flow.completed"] })),
         patchHook(hook, { isActive: true })
       );
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const early = await Promise.race([
+        Promise.any(pending),
+        new Promise((resolve) => setTimeout(() => resolve("all waiting"), 400)),
+      ]);
+      // Past the first check and held by the lock, not turned away by it.
+      expect(early).toBe("all waiting");
     });
     expect((await Promise.all(pending)).map((res) => res.status)).toEqual([403, 403, 403]);
     expect(await liveKeys()).toEqual([]);
     expect(await prisma.webhookEndpoint.count({ where: { workspaceId: ws, isActive: true } })).toBe(0);
+  });
+
+  it("can't be held up by someone who keeps writing", async () => {
+    as(admin);
+    const hook = await createHook("https://admin.example.com/x");
+    const { writeAsManager } = await import("@/lib/integrations/member-access");
+    let running = true;
+    const loops = Array.from({ length: 12 }, async () => {
+      const end = Date.now() + 8_000;
+      while (running && Date.now() < end) {
+        await writeAsManager({ workspaceId: ws, userId: admin }, (tx) =>
+          tx.webhookEndpoint.updateMany({ where: { id: hook }, data: { events: ["flow.completed"] } })
+        ).catch(() => null);
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    as(owner);
+    const status = await remove().then((res) => res.status, () => "failed");
+    running = false;
+    await Promise.all(loops);
+    expect(status).toBe(200);
+    expect(await isActive(hook)).toBe(false);
+  }, 20_000);
+
+  it("keeps a webhook with the person whose address wins a race", async () => {
+    as(other);
+    const hook = await createHook("https://admin.example.com/x");
+    let pending: Promise<Response> | undefined;
+    await prisma.$transaction(async (tx: typeof prisma) => {
+      await tx.webhookEndpoint.update({ where: { id: hook }, data: { url: "https://other.example.com/new", urlSetById: other } });
+      as(admin);
+      pending = patchHook(hook, { url: "https://admin.example.com/x" });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect((await pending)?.status).toBe(200);
+    as(owner);
+    await remove();
+    expect(await isActive(hook)).toBe(false);
+  });
+
+  it("ends them when an accepted invitation lowers the role, and only then", async () => {
+    const { joinWorkspace } = await import("@/lib/workspace-join");
+    const invite = (role: string) =>
+      prisma.workspaceInvitation.upsert({
+        where: { workspaceId_email: { workspaceId: ws, email: `admin${DOMAIN}` } },
+        create: { workspaceId: ws, email: `admin${DOMAIN}`, role, token: `t-${ws}`, invitedByUserId: owner, expiresAt: new Date(Date.now() + 60_000) },
+        update: { role, status: "PENDING" },
+      });
+    as(admin);
+    await createKey("admin-here");
+    await joinWorkspace(await invite("ADMIN"), admin);
+    expect(await liveKeys()).toEqual(["admin-here"]);
+    await joinWorkspace(await invite("MEMBER"), admin);
+    expect(await liveKeys()).toEqual([]);
+    expect((await prisma.workspaceMember.findUnique({ where: { id: adminMember } })).role).toBe("MEMBER");
+    expect((await prisma.workspaceInvitation.findFirst({ where: { workspaceId: ws } })).status).toBe("ACCEPTED");
+  });
+
+  it("the migration credits existing webhooks to whoever last saved their address", async () => {
+    const { readFileSync } = await import("fs");
+    const sql = readFileSync("prisma/migrations/20261231000000_webhook_url_set_by/migration.sql", "utf8");
+    as(other);
+    const hook = await createHook("https://other.example.com/x");
+    as(admin);
+    await patchHook(hook, { url: "https://admin.example.com/x" });
+    const unknown = await createHook("https://admin.example.com/y");
+    await prisma.webhookEndpoint.updateMany({ where: { workspaceId: ws }, data: { urlSetById: null } });
+    await prisma.operationalEvent.deleteMany({ where: { workspaceId: ws, payload: { path: ["endpointId"], equals: unknown } } });
+    await prisma.$executeRawUnsafe(sql.slice(sql.indexOf("UPDATE")));
+    const setBy = async (id: string) => (await prisma.webhookEndpoint.findUnique({ where: { id } })).urlSetById;
+    expect([await setBy(hook), await setBy(unknown)]).toEqual([admin, null]);
+    expect(await isActive(hook)).toBe(true);
   });
 
   it("tells managers, not members, what would stop working", async () => {

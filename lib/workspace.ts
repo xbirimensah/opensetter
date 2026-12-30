@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db/client";
 import type { Workspace, WorkspaceRole } from "@/app/generated/prisma/client";
+import { joinWorkspace } from "@/lib/workspace-join";
 import type { WorkspaceSummary } from "@/lib/workspace-summary";
 
 function normalizeInviteEmail(email: string) {
@@ -23,31 +24,7 @@ export async function acceptPendingInvitationsForUser(
   });
 
   for (const invitation of invitations) {
-    await prisma.$transaction([
-      prisma.workspaceMember.upsert({
-        where: {
-          workspaceId_userId: {
-            workspaceId: invitation.workspaceId,
-            userId,
-          },
-        },
-        create: {
-          workspaceId: invitation.workspaceId,
-          userId,
-          role: invitation.role,
-        },
-        update: {
-          role: invitation.role,
-        },
-      }),
-      prisma.workspaceInvitation.update({
-        where: { id: invitation.id },
-        data: {
-          status: "ACCEPTED",
-          acceptedAt: now,
-        },
-      }),
-    ]);
+    await joinWorkspace(invitation, userId);
   }
 }
 

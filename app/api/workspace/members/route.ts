@@ -255,7 +255,6 @@ export async function PATCH(request: NextRequest) {
     });
     return keepsManaging ? null : endIntegrationsOf(tx, context.workspaceId, member.userId);
   });
-  if (!keepsManaging) await endConnectionsOf(context.workspaceId, member.userId);
   await audit({
     action: "workspace.member_role_changed",
     workspaceId: context.workspaceId,
@@ -269,6 +268,7 @@ export async function PATCH(request: NextRequest) {
       userId: member.userId,
     });
   }
+  if (!keepsManaging) await endConnectionsOf(context.workspaceId, member.userId);
 
   return NextResponse.json({
     success: true,
@@ -320,7 +320,6 @@ export async function DELETE(request: NextRequest) {
       await tx.workspaceMember.delete({ where: { id: member.id } });
       return endIntegrationsOf(tx, context.workspaceId, member.userId);
     });
-    await endConnectionsOf(context.workspaceId, member.userId);
     await audit({
       action: "workspace.member_removed",
       workspaceId: context.workspaceId,
@@ -332,6 +331,7 @@ export async function DELETE(request: NextRequest) {
       actorUserId: context.userId,
       userId: member.userId,
     });
+    await endConnectionsOf(context.workspaceId, member.userId);
   }
 
   if (parsed.data.invitationId) {
