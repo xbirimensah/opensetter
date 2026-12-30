@@ -16,7 +16,7 @@ import {
   POSTBACK_JOB_NAME,
   REFERRAL_JOB_NAME,
 } from "@/lib/queue/client";
-import { dropDisconnectedEntries, recordLiveEvents } from "@/lib/instagram/live-events";
+import { keepConnectedEntries, recordLiveEvents } from "@/lib/instagram/live-events";
 import { applyMessageUpdates } from "@/lib/meta/message-updates";
 import { hasBlockingFlowRun } from "@/lib/flows/service";
 import { Prisma } from "@/app/generated/prisma/client";
@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
   // none of our business: not stored, not processed.
   if (envelope.data.object === "page") return NextResponse.json({ success: true }, { status: 200 });
 
-  const entries = await dropDisconnectedEntries(envelope.data.entry);
+  const entries = await keepConnectedEntries(envelope.data.entry);
   if (entries.length === 0) return NextResponse.json({ success: true }, { status: 200 });
   payload = { ...(payload as object), entry: entries };
   await recordLiveEvents(entries);

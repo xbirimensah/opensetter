@@ -54,15 +54,31 @@ export async function recordLiveEvents(entries: PayloadEntry[], at = new Date())
   }
 }
 
-/** Entries of accounts the owner disconnected: nothing of them is stored or answered. */
-export async function dropDisconnectedEntries<T extends PayloadEntry>(entries: T[]): Promise<T[]> {
+/** Account id in the samples of Meta's "Send to My Server" button. */
+const META_SAMPLE_ID = "0";
+
+/**
+ * Only entries of accounts that are connected here. Meta can keep sending
+ * after an account was disconnected or deleted (the unsubscribe is best
+ * effort); nothing of that may be stored or answered.
+ */
+export async function keepConnectedEntries<T extends PayloadEntry>(entries: T[]): Promise<T[]> {
   const ids = [...new Set(entries.map((entry) => entry.id).filter((id): id is string => typeof id === "string"))];
-  if (ids.length === 0) return entries;
-  const disconnected = await prisma.instagramAccount.findMany({
-    where: { instagramId: { in: ids }, disconnectedAt: { not: null } },
+  if (ids.length === 0) return [];
+  const connected = await prisma.instagramAccount.findMany({
+    where: { instagramId: { in: ids }, disconnectedAt: null },
     select: { instagramId: true },
   });
-  if (disconnected.length === 0) return entries;
-  const skip = new Set(disconnected.map((account) => account.instagramId));
-  return entries.filter((entry) => typeof entry.id !== "string" || !skip.has(entry.id));
+  const known = new Set([META_SAMPLE_ID, ...connected.map((account) => account.instagramId)]);
+  const kept = entries.filter((entry) => typeof entry.id === "string" && known.has(entry.id));
+  if (kept.length < entries.length) {
+    console.warn(`[Webhook] Ignored ${entries.length - kept.length} entries of accounts that are not connected here`);
+  }
+  return kept;
+}
+
+/** Raw webhook payloads hold message texts too, so they go when the account's data is deleted. */
+export async function deleteStoredEvents(instagramId: string): Promise<void> {
+  const match = JSON.stringify([{ id: instagramId }]);
+  await prisma.$executeRaw`DELETE FROM "WebhookEvent" WHERE "payload"->'entry' @> ${match}::jsonb`;
 }

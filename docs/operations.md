@@ -31,7 +31,7 @@ What is sent:
   this off.
 - **DM worker job failed:** at most one per hour; the Diagnostics page
   lists them all.
-- **Token refresh failed:** per Instagram account, from the daily cron.
+- **Token refresh failed:** per Instagram account, from the daily cron. The account's team also sees a warning on every page until it is reconnected or renewed.
 
 Repeats of the same alert are dropped for an hour
 (`ALERT_DEDUPE_SECONDS`).

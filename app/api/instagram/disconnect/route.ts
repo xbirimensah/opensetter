@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db/client";
+import { deleteStoredEvents } from "@/lib/instagram/live-events";
 import { unsubscribeInstagramAccountFromWebhooks } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import {
@@ -81,6 +82,7 @@ export async function POST(request: NextRequest) {
   await stopNotifications(account);
   if (deleteData) {
     await prisma.instagramAccount.delete({ where: { id: account.id } });
+    await deleteStoredEvents(account.instagramId);
   } else {
     await prisma.instagramAccount.update({ where: { id: account.id }, data: { ...DISCONNECTED, disconnectedAt: new Date() } });
   }

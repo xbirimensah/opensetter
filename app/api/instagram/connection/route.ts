@@ -20,13 +20,16 @@ import {
   REQUIRED_PERMISSIONS,
   WEBHOOK_FIELDS,
 } from "@/lib/instagram/login-config";
+import { withinWindowLimit } from "@/lib/utils/window-limit";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
 
 const bodySchema = z.strictObject({
   instagramAccountId: z.string().min(1).max(64),
   repair: z.boolean().optional(),
 });
-/** A check is several Meta calls; clicking faster than this returns the last result. */
+/** Checks per account and minute. Each is several calls against the Meta app all accounts share. */
+const CHECKS_PER_MINUTE = 10;
+/** Clicking faster than this returns the last result. */
 const MIN_CHECK_INTERVAL_MS = 5_000;
 
 function jsonError(status: number, error: string) {
@@ -93,6 +96,9 @@ export async function POST(request: NextRequest) {
   const age = row.connectionCheckedAt ? Date.now() - row.connectionCheckedAt.getTime() : Infinity;
   if (!parsed.data.repair && age < MIN_CHECK_INTERVAL_MS) {
     return NextResponse.json({ success: true, data: { account: present(row) } });
+  }
+  if (!(await withinWindowLimit(`instagram-check:${row.id}`, CHECKS_PER_MINUTE, 60))) {
+    return jsonError(429, "That was a lot of checks. Please wait a minute.");
   }
   try {
     const checked = await runConnectionCheck(row, { repair: parsed.data.repair });

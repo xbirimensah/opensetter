@@ -86,7 +86,15 @@ export async function connectInstagramAccount(input: {
   const updated = await prisma.instagramAccount.updateMany({ where: { instagramId, workspaceId }, data });
   if (updated.count === 0) {
     try {
-      await prisma.instagramAccount.create({ data: { workspaceId, instagramId, ...data } });
+      const isCreated = await prisma.$transaction(async (tx) => {
+        // One at a time per workspace, so two parallel logins cannot both
+        // find it empty and add an account each.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${workspaceId}))`;
+        if ((await tx.instagramAccount.count({ where: { workspaceId } })) > 0) return false;
+        await tx.instagramAccount.create({ data: { workspaceId, instagramId, ...data } });
+        return true;
+      });
+      if (!isCreated) return { ok: false, reason: "one_per_account" };
     } catch (error) {
       if (isUniqueViolation(error)) return { ok: false, reason: "already_connected" };
       throw error;
