@@ -12,7 +12,7 @@
  * already running then.
  */
 
-import { useEffect, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   CartesianGrid,
   Line,
@@ -52,18 +52,22 @@ function readChartTokens(): typeof FALLBACK_TOKENS {
   };
 }
 
+function subscribeToTheme(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
+/** The tokens as one string, so React can compare snapshots by value. */
+const tokensSnapshot = (): string => JSON.stringify(readChartTokens());
+const serverTokensSnapshot = (): string => JSON.stringify(FALLBACK_TOKENS);
+
 function useChartTokens(): typeof FALLBACK_TOKENS {
-  const [tokens, setTokens] = useState(FALLBACK_TOKENS);
-  useEffect(() => {
-    setTokens(readChartTokens());
-    const observer = new MutationObserver(() => setTokens(readChartTokens()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
-  return tokens;
+  const snapshot = useSyncExternalStore(subscribeToTheme, tokensSnapshot, serverTokensSnapshot);
+  return useMemo(() => JSON.parse(snapshot) as typeof FALLBACK_TOKENS, [snapshot]);
 }
 
 function formatCompact(n: number): string {

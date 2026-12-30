@@ -35,6 +35,8 @@ export function readApiKey(request: Request): string | null {
 export interface ApiCaller {
   workspaceId: string;
   keyId: string;
+  /** May activate, pause and start flows through /mcp (off by default). */
+  mcpLiveActions: boolean;
 }
 
 function deny(status: number, error: string, headers?: Record<string, string>) {
@@ -66,7 +68,7 @@ export async function authenticateApiRequest(
   if (!key) return { ok: false, response: deny(401, "Send an API key: Authorization: Bearer os_...") };
   const row = await prisma.apiKey.findUnique({
     where: { keyHash: hashApiKey(key) },
-    select: { id: true, workspaceId: true, revokedAt: true, lastUsedAt: true },
+    select: { id: true, workspaceId: true, revokedAt: true, lastUsedAt: true, mcpLiveActions: true },
   });
   if (!row || row.revokedAt) return { ok: false, response: deny(401, "Invalid or revoked API key") };
   if (!(await withinRateLimit(row.id, now))) {
@@ -75,5 +77,5 @@ export async function authenticateApiRequest(
   if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > LAST_USED_RESOLUTION_MS) {
     await prisma.apiKey.update({ where: { id: row.id }, data: { lastUsedAt: now } }).catch(() => undefined);
   }
-  return { ok: true, caller: { workspaceId: row.workspaceId, keyId: row.id } };
+  return { ok: true, caller: { workspaceId: row.workspaceId, keyId: row.id, mcpLiveActions: row.mcpLiveActions === true } };
 }

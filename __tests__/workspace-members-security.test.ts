@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({
   workspaceMember: { findFirst: vi.fn(), findMany: vi.fn(async () => []), update: vi.fn(), delete: vi.fn(), upsert: vi.fn() },
   workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => ({ token: "tok" })), updateMany: vi.fn() },
   user: { findUnique: vi.fn() },
+  mcpConnection: { findMany: vi.fn(async () => []) },
 }));
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
 vi.mock("@/lib/workspace-access", () => ({
@@ -56,6 +57,8 @@ describe("workspace member rules", () => {
 
     state.context = { workspaceId: "ws1", userId: "owner1", role: "OWNER", workspace: { name: "@acct" } };
     expect((await PATCH(req({ memberId: "m2", role: "MEMBER" }))).status).toBe(200);
+    // Their app connections end with the role.
+    expect(db.mcpConnection.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workspaceId: "ws1", userId: "u2", revokedAt: null } }));
   });
 
   it("hides invite links from plain members", async () => {

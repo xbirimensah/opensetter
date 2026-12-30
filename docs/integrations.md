@@ -6,7 +6,8 @@ OpenSetter talks to Zapier, Make, n8n or your own code in two directions:
 - **API (in):** update a contact or start a flow with an API key.
 
 Both are set up under **Settings > Integrations** and only owners and
-admins can see or change them.
+admins can see or change them. To build flows by talking to Claude, see
+[mcp.md](mcp.md).
 
 ## Webhooks
 
@@ -87,6 +88,10 @@ Create a key under Settings > Integrations. It is shown once
 (`os_...`); only a hash is stored. Send it as
 `Authorization: Bearer os_...` (or `X-API-Key`). Each key may make 60
 requests a minute. Revoking a key stops it at once.
+
+The same key also works for MCP clients at `/mcp`, where it can read the
+account's data and write drafts. "Live actions" on a key only matters
+there, see [mcp.md](mcp.md).
 
 A contact is named by `contactId` (the Instagram-scoped id from a webhook),
 `username` or `email`. Contacts exist once they have messaged your

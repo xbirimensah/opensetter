@@ -36,9 +36,16 @@ export async function POST(request: NextRequest) {
 
   const { key, prefix, keyHash } = generateApiKey();
   const row = await prisma.apiKey.create({
-    data: { workspaceId, name: parsed.data.name, prefix, keyHash, createdById: userId },
+    data: {
+      workspaceId,
+      name: parsed.data.name,
+      mcpLiveActions: parsed.data.mcpLiveActions,
+      prefix,
+      keyHash,
+      createdById: userId,
+    },
     select: API_KEY_VIEW_SELECT,
   });
-  await audit({ action: "api_keys.created", workspaceId, actorUserId: userId, detail: { keyId: row.id, prefix } });
+  await audit({ action: "api_keys.created", workspaceId, actorUserId: userId, detail: { keyId: row.id, prefix, mcpLiveActions: row.mcpLiveActions } });
   return NextResponse.json({ success: true, data: { key: toApiKeyView(row), secret: key } }, { status: 201 });
 }
