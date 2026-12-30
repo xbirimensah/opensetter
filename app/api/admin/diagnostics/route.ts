@@ -3,11 +3,21 @@ import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-
 import { isOperatorWorkspace } from "@/lib/ai-setter/operator";
 import { prisma } from "@/lib/db/client";
 import { getDMQueue } from "@/lib/queue/client";
-import { getWorkerAlerts, getWorkerHealth } from "@/lib/ops/worker-health";
+import { getWorkerAlerts, getWorkerHealth, type WorkerAlert } from "@/lib/ops/worker-health";
 
 export const runtime = "nodejs";
 
 const REDIS_CHECK_TIMEOUT_MS = 3_000;
+const ALERTS_SHOWN = 10;
+/** All the worker keeps (lib/ops/worker-health.ts), so filtering still finds a workspace's own. */
+const ALERTS_KEPT = 25;
+
+/** Alerts are stored for the whole instance; a workspace sees those of its own accounts. */
+async function ownAlerts(alerts: WorkerAlert[], workspaceId: string): Promise<WorkerAlert[]> {
+  const accounts = await prisma.instagramAccount.findMany({ where: { workspaceId }, select: { instagramId: true } });
+  const own = new Set(accounts.map((account) => account.instagramId));
+  return alerts.filter((alert) => alert.instagramAccountId && own.has(alert.instagramAccountId));
+}
 
 /** The check's result, or the fallback when it fails or Redis doesn't answer in time. */
 function withTimeout<T>(check: Promise<T>, fallback: T): Promise<T> {
@@ -34,13 +44,14 @@ export async function GET() {
   }
   const { workspaceId } = context;
   // Instance-wide events (no workspace: system errors, sign-in audit) are the
-  // operator's alone; other workspaces see only their own.
+  // operator's alone, like the shared queue's counts and the worker's process
+  // details; other workspaces see only their own.
   const seesInstanceEvents = await isOperatorWorkspace(workspaceId);
 
   const [
     queueCounts,
     workerHealth,
-    workerAlerts,
+    allWorkerAlerts,
     webhookFailures,
     dmFailures,
     tokenRefreshFailures,
@@ -53,7 +64,7 @@ export async function GET() {
       {} as Record<string, number>
     ),
     withTimeout(getWorkerHealth(), { healthy: false, heartbeat: null, ageMs: null }),
-    withTimeout(getWorkerAlerts(10), []),
+    withTimeout(getWorkerAlerts(ALERTS_KEPT), []),
     prisma.webhookEvent.findMany({
       where: { workspaceId, status: "FAILED" },
       orderBy: { createdAt: "desc" },
@@ -116,11 +127,15 @@ export async function GET() {
     }),
   ]);
 
+  const workerAlerts = (
+    seesInstanceEvents ? allWorkerAlerts : await ownAlerts(allWorkerAlerts, workspaceId)
+  ).slice(0, ALERTS_SHOWN);
+
   return NextResponse.json({
     success: true,
     data: {
-      queueCounts,
-      workerHealth,
+      queueCounts: seesInstanceEvents ? queueCounts : {},
+      workerHealth: seesInstanceEvents ? workerHealth : { ...workerHealth, heartbeat: null },
       workerAlerts,
       webhookFailures,
       dmFailures,

@@ -190,7 +190,7 @@ interface Verdict {
 function describe(data: DiagnosticsData): Verdict {
   const { workerHealth } = data;
   if (!workerHealth.healthy) {
-    return workerHealth.heartbeat && workerHealth.ageMs != null
+    return workerHealth.ageMs != null
       ? {
           tone: "error",
           title: "The DM worker stopped checking in",
@@ -545,7 +545,7 @@ export default function DiagnosticsPage() {
 
       {data && (
         <>
-          <QueueCard counts={data.queueCounts} />
+          {Object.keys(data.queueCounts).length > 0 && <QueueCard counts={data.queueCounts} />}
 
           <section aria-labelledby="diagnostics-failures" className="space-y-3">
             <div className="flex items-baseline justify-between gap-3 px-1">

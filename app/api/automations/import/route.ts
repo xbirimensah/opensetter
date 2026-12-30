@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
+import { isInstagramPostUrl, MEDIA_ID_PATTERN } from "@/lib/flows/comment-triggers";
 import { generateReportShareSlug } from "@/lib/reports/share";
 import { generateTrackedLinkSlug } from "@/lib/tracking/server";
 import {
@@ -10,8 +11,14 @@ import {
 } from "@/lib/workspace-access";
 
 const campaignSchema = z.object({
-  postId: z.string().min(1),
-  postUrl: z.string().optional().nullable(),
+  postId: z.string().regex(MEDIA_ID_PATTERN),
+  // Shown as a link on the shared report; an empty cell means no link.
+  postUrl: z
+    .string()
+    .max(2048)
+    .refine((value) => !value || isInstagramPostUrl(value))
+    .optional()
+    .nullable(),
   keywords: z.array(z.string().min(1).max(50)).min(1).max(10),
   dmMessage: z.string().min(1).max(1000),
   name: z.string().max(100).optional().nullable(),
@@ -93,7 +100,7 @@ export async function POST(request: NextRequest) {
         name,
         goal: (campaign.goal ?? "").trim().slice(0, 120) || null,
         postId: campaign.postId,
-        postUrl: campaign.postUrl ?? null,
+        postUrl: campaign.postUrl || null,
         keywords: campaign.keywords,
         dmMessage: campaign.dmMessage.slice(0, 1000),
         publicReplyEnabled: Boolean(publicReply),

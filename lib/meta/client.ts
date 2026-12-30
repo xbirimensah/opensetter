@@ -54,6 +54,15 @@ export class MetaApiError extends Error {
   }
 }
 
+/**
+ * An id placed into a Graph path must stay one path segment: anything that
+ * could change the path or query is refused before a request is made.
+ */
+function pathId(id: string): string {
+  if (!id || /[\s./\\?#%]/.test(id)) throw new MetaApiError(400, undefined, undefined, "Invalid id");
+  return id;
+}
+
 export class TokenExpiredError extends MetaApiError {
   constructor(message: string, fbTraceId?: string) {
     super(190, undefined, fbTraceId, message);
@@ -292,7 +301,7 @@ export async function getUserFollowStatus(
   accessToken: string,
   recipientId: string
 ): Promise<boolean | null> {
-  const url = new URL(`${graphBase(accessToken)}/${recipientId}`);
+  const url = new URL(`${graphBase(accessToken)}/${pathId(recipientId)}`);
   url.searchParams.set("fields", "is_user_follow_business");
 
   try {
@@ -464,7 +473,7 @@ export async function getMessagingUserProfile(
   accessToken: string,
   igsid: string
 ): Promise<{ name?: string; username?: string } | null> {
-  const url = new URL(`${graphBase(accessToken)}/${igsid}`);
+  const url = new URL(`${graphBase(accessToken)}/${pathId(igsid)}`);
   url.searchParams.set("fields", "name,username");
   try {
     const response = await metaFetch(url.toString(), {
@@ -487,7 +496,7 @@ export async function sendCommentReply(
   message: string
 ): Promise<{ id: string }> {
   const response = await metaFetch(
-    `${graphBase(accessToken)}/${commentId}/replies`,
+    `${graphBase(accessToken)}/${pathId(commentId)}/replies`,
     {
       method: "POST",
       headers: {
@@ -505,7 +514,7 @@ export async function getMediaComments(
   accessToken: string,
   mediaId: string
 ): Promise<InstagramComment[]> {
-  const url = new URL(`${graphBase(accessToken)}/${mediaId}/comments`);
+  const url = new URL(`${graphBase(accessToken)}/${pathId(mediaId)}/comments`);
   url.searchParams.set("fields", "id,text,from,timestamp");
   url.searchParams.set("access_token", accessToken);
 
@@ -533,7 +542,7 @@ export async function getRecentMediaComments(
 ): Promise<InstagramComment[]> {
   const results: InstagramComment[] = [];
 
-  const first = new URL(`${graphBase(accessToken)}/${mediaId}/comments`);
+  const first = new URL(`${graphBase(accessToken)}/${pathId(mediaId)}/comments`);
   first.searchParams.set("fields", "id,text,timestamp,from,replies{from}");
   first.searchParams.set("order", "reverse_chronological");
   first.searchParams.set("limit", "50");
@@ -628,7 +637,7 @@ export async function getConversationMessages(
   accessToken: string,
   conversationId: string
 ): Promise<InstagramMessage[]> {
-  const url = new URL(`${graphBase(accessToken)}/${conversationId}`);
+  const url = new URL(`${graphBase(accessToken)}/${pathId(conversationId)}`);
   url.searchParams.set("fields", `messages{${CONVERSATION_MESSAGE_FIELDS}}`);
   url.searchParams.set("access_token", accessToken);
 
@@ -743,7 +752,7 @@ export async function getMediaInsights(
   mediaId: string,
   metrics: string[]
 ): Promise<InstagramMediaInsights> {
-  const url = new URL(`${graphBase(accessToken)}/${mediaId}/insights`);
+  const url = new URL(`${graphBase(accessToken)}/${pathId(mediaId)}/insights`);
   url.searchParams.set("metric", metrics.join(","));
   url.searchParams.set("access_token", accessToken);
 

@@ -67,7 +67,14 @@ function guardApiWrite(request: NextRequest, pathname: string): NextResponse | n
   if (length > (isUpload ? MAX_UPLOAD_BODY_BYTES : MAX_JSON_BODY_BYTES)) {
     return reject(413, "Request body too large");
   }
-  if (SERVER_TO_SERVER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix))) {
+  // A body without a length can't be capped up front: browsers always send one.
+  // Meta, schedulers and API clients may not: their routes authenticate or cap first.
+  const isServerToServer = SERVER_TO_SERVER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
+  const needsLength = !isServerToServer || pathname.startsWith("/api/auth/");
+  if (needsLength && !request.headers.has("content-length") && request.headers.has("transfer-encoding")) {
+    return reject(411, "Send a Content-Length");
+  }
+  if (isServerToServer) {
     return null;
   }
 
@@ -86,10 +93,6 @@ function guardApiWrite(request: NextRequest, pathname: string): NextResponse | n
     if (!ownHosts(request).has(originHost)) return reject(403, "Cross-site requests are not allowed");
   }
 
-  // A body without a length can't be capped up front: browsers always send one.
-  if (!request.headers.has("content-length") && request.headers.has("transfer-encoding")) {
-    return reject(411, "Send a Content-Length");
-  }
   const hasBody = length > 0;
   if (hasBody) {
     const type = (request.headers.get("content-type") ?? "").toLowerCase();

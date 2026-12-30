@@ -1,9 +1,8 @@
 import { headers } from "next/headers";
-import { audit } from "@/lib/audit";
 import { redirect } from "next/navigation";
 import { AuthError } from "next-auth";
 import { auth, normalizeLoginEmail, signIn } from "@/lib/auth";
-import { clientIp, isThrottled, LOGIN_THROTTLE_MINUTES, registerAttempt } from "@/lib/login-throttle";
+import { clientIp, isThrottled, LOGIN_THROTTLE_MINUTES } from "@/lib/login-throttle";
 import { safeCallbackUrl } from "@/lib/safe-redirect";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { ChevronRightIcon } from "@/components/nav-icons";
@@ -73,11 +72,9 @@ export default async function LoginPage({
   async function sendMagicLink(formData: FormData) {
     "use server";
     const email = normalizeLoginEmail(formData.get("email"));
-    // Caps email sends per address and per IP (no mail bombing through us).
-    if (!(await registerAttempt("magic-link", { email, ip: clientIp(await headers()) }))) {
-      redirect(throttledUrl);
-    }
-    await audit({ action: "auth.email_link_requested", ip: clientIp(await headers()), detail: { email } });
+    // Explains a block up front; the request itself is counted in the signIn
+    // callback (lib/auth.ts), which every way to ask for a link goes through.
+    if (await isThrottled("magic-link", { email, ip: clientIp(await headers()) })) redirect(throttledUrl);
     try {
       await signIn("resend", { email, redirectTo: callbackUrl });
     } catch (error) {

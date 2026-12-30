@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { audit } from "@/lib/audit";
 import { sendInviteEmail } from "@/lib/workspace-invite-email";
 import { z } from "zod";
+import { registerAttempt } from "@/lib/login-throttle";
 import { prisma } from "@/lib/db/client";
 import { endConnectionsOf } from "@/lib/oauth/tokens";
 import {
@@ -138,6 +139,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { success: false, error: "Already a member. Change their role in the member list." },
       { status: 409 }
+    );
+  }
+
+  // Every invitation sends an email: capped per workspace and per recipient.
+  const withinLimit = await registerAttempt("invitation", {
+    workspace: context.workspaceId,
+    email: `${context.workspaceId}:${email}`,
+  });
+  if (!withinLimit) {
+    return NextResponse.json(
+      { success: false, error: "Too many invitations today. Try again tomorrow, or copy the invite link instead." },
+      { status: 429 }
     );
   }
 

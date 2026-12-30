@@ -12,6 +12,7 @@ import {
 } from "@/lib/ai-setter/providers/credentials";
 import { isProviderId } from "@/lib/ai-setter/providers/catalog";
 import { getCredentialEncryptionReadiness } from "@/lib/ai-setter/providers/credential-crypto";
+import { isOperatorWorkspace } from "@/lib/ai-setter/operator";
 import { describeEnvLlmFallback } from "@/lib/ai-setter/llm";
 import { discoverCliProviders } from "@/lib/ai-setter/providers/cli";
 
@@ -42,18 +43,24 @@ function encryptionUnavailable(message: string) {
   );
 }
 
+/** What a workspace sees that can't use the server's own model access. */
+const NO_ENV_FALLBACK = { provider: "none", model: "", hasKey: false, kind: "api" } as const;
+
 // Provider readiness for the workspace: which keys are saved (never the
 // keys), whether encryption is configured, the local CLIs (install, sign-in
 // state, models they expose) and the env fallback. ?refresh=1 re-probes
-// the CLIs instead of using the short discovery cache.
+// the CLIs instead of using the short discovery cache. CLIs and env
+// fallback only serve the operator's workspace, so only it sees them.
 export async function GET(request?: NextRequest) {
   const context = await getCurrentWorkspaceContext();
   if (!context) return unauthorized();
 
-  const refresh = request?.nextUrl.searchParams.get("refresh") === "1";
+  const canManage = canManageWorkspace(context.role);
+  const usesServerModels = await isOperatorWorkspace(context.workspaceId);
+  const refresh = canManage && request?.nextUrl.searchParams.get("refresh") === "1";
   const [providers, cli] = await Promise.all([
     listProviderStatuses(context.workspaceId),
-    discoverCliProviders({ refresh }),
+    usesServerModels ? discoverCliProviders({ refresh }) : [],
   ]);
   return NextResponse.json(
     {
@@ -62,8 +69,8 @@ export async function GET(request?: NextRequest) {
         providers,
         cli,
         encryption: getCredentialEncryptionReadiness(),
-        envFallback: describeEnvLlmFallback(),
-        canManage: canManageWorkspace(context.role),
+        envFallback: usesServerModels ? describeEnvLlmFallback() : NO_ENV_FALLBACK,
+        canManage,
       },
     },
     { headers: { "Cache-Control": "no-store" } }

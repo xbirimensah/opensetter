@@ -10,6 +10,8 @@ const db = vi.hoisted(() => ({
   mcpConnection: { findMany: vi.fn(async () => []) },
 }));
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
+const registerAttempt = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/login-throttle", () => ({ registerAttempt }));
 vi.mock("@/lib/workspace-access", () => ({
   getCurrentWorkspaceContext: async () => state.context,
   canManageWorkspace: (role: string) => role === "OWNER" || role === "ADMIN",
@@ -45,6 +47,15 @@ describe("workspace member rules", () => {
     expect(res.status).toBe(200);
     expect(db.workspaceInvitation.upsert).toHaveBeenCalled();
     expect(db.workspaceMember.upsert).not.toHaveBeenCalled();
+  });
+
+  it("stops inviting once the workspace or address is over its limit", async () => {
+    db.workspaceMember.findFirst.mockResolvedValue(null);
+    registerAttempt.mockResolvedValueOnce(false);
+    const res = await POST(req({ email: "Someone@example.com", role: "MEMBER" }));
+    expect(res.status).toBe(429);
+    expect(registerAttempt).toHaveBeenCalledWith("invitation", { workspace: "ws1", email: "ws1:someone@example.com" });
+    expect(db.workspaceInvitation.upsert).not.toHaveBeenCalled();
   });
 
   it("lets only the owner grant, change or remove admin rights", async () => {

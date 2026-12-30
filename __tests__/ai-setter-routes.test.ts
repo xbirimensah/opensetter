@@ -34,6 +34,11 @@ vi.mock("@/lib/workspace-access", () => ({
   getCurrentWorkspaceContext: mocks.getCurrentWorkspaceContext,
   canManageWorkspace: (role: string) => role === "OWNER" || role === "ADMIN",
 }));
+// The server's own CLIs and env fallback are only listed for the operator.
+vi.mock("@/lib/ai-setter/operator", async (original) => ({
+  ...(await original<typeof import("@/lib/ai-setter/operator")>()),
+  isOperatorWorkspace: async () => true,
+}));
 vi.mock("@/lib/instagram-accounts", () => ({
   getWorkspaceInstagramAccount: mocks.getWorkspaceInstagramAccount,
 }));

@@ -291,7 +291,7 @@ export default function ModelProviderPanel({
               className={`${INPUT_CLASS} disabled:opacity-60`}
             >
               <option value="">
-                Server default ({env.provider} · {envModel})
+                {env.provider === "none" ? "No provider selected" : `Server default (${env.provider}, ${envModel})`}
               </option>
               {cliStatuses.some((status) => status.enabled) && (
                 <optgroup label="Local CLI (no API key)">
@@ -373,8 +373,9 @@ export default function ModelProviderPanel({
           )}
           {!form.llmProvider && !env.hasKey && (
             <p className="mt-3 text-footnote text-warning">
-              The server default has no API key configured. Add a key below
-              and select it, or set the provider env vars.
+              {env.provider === "none"
+                ? "Add a provider key below, then select it here."
+                : "The server default has no API key configured. Add a key below and select it, or set the provider env vars."}
             </p>
           )}
           <div className="mt-4">{saveBar}</div>

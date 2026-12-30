@@ -36,7 +36,7 @@ export const COMMENT_TRIGGER_LIMITS = {
 export const COMMENT_TRIGGER_LABEL = "Comment on a post or reel";
 
 /** Instagram media ids are numeric strings; allow the usual id alphabet. */
-const MEDIA_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+export const MEDIA_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Post links are shown as links, so only https Instagram URLs are stored. */
 export function isInstagramPostUrl(value: string): boolean {

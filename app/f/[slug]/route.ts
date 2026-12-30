@@ -17,7 +17,7 @@ export async function GET(request: NextRequest, { params }: FlowLinkRouteProps) 
   const { slug } = await params;
   const link = await prisma.flowLink.findUnique({
     where: { slug },
-    select: { flowId: true, nodeId: true, buttonId: true, url: true },
+    select: { flowId: true, nodeId: true, buttonId: true, url: true, flow: { select: { instagramAccountId: true } } },
   });
   if (!link) {
     return NextResponse.redirect(new URL("/", request.url), { status: 302 });
@@ -27,8 +27,8 @@ export async function GET(request: NextRequest, { params }: FlowLinkRouteProps) 
   if (!PREVIEW_BOTS.test(userAgent)) {
     const conversationParam = request.nextUrl.searchParams.get("c");
     const conversation = conversationParam && /^[a-z0-9]{20,40}$/.test(conversationParam)
-      ? await prisma.dmConversation.findUnique({
-          where: { id: conversationParam },
+      ? await prisma.dmConversation.findFirst({
+          where: { id: conversationParam, instagramAccountId: link.flow.instagramAccountId },
           select: { id: true },
         })
       : null;

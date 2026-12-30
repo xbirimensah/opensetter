@@ -18,8 +18,9 @@ export const dynamic = "force-dynamic";
 function mayShowDetails(request: Request): boolean {
   const token = process.env.HEALTH_TOKEN;
   const given = request.headers.get("x-health-token");
-  if (token && given && token.length === given.length) {
-    if (timingSafeEqual(Buffer.from(token), Buffer.from(given))) return true;
+  if (token && given) {
+    const [a, b] = [Buffer.from(token), Buffer.from(given)];
+    if (a.length === b.length && timingSafeEqual(a, b)) return true;
   }
   return isLocalRequest(request);
 }

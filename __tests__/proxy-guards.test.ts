@@ -42,6 +42,12 @@ describe("API write guard", () => {
     const flood = proxy(request("/api/webhook", { method: "POST", headers: { "content-length": String(2 * 1024 * 1024) } }));
     expect(flood.status).toBe(413);
   });
+
+  it("asks for a length on sign-in posts, but not on webhooks", () => {
+    const chunked = { method: "POST", headers: { "transfer-encoding": "chunked" } };
+    expect(proxy(request("/api/auth/signin/resend", chunked)).status).toBe(411);
+    expect(proxy(request("/api/webhook", chunked)).headers.get("x-middleware-next")).toBe("1");
+  });
 });
 
 describe("https redirect", () => {

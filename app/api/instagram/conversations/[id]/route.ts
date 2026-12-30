@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
+import { isPlausibleId } from "@/lib/inbox/server";
 import { getConversationMessages, MetaApiError } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 
@@ -29,6 +30,9 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
   }
 
   const { id: conversationId } = await params;
+  if (!isPlausibleId(conversationId)) {
+    return NextResponse.json({ success: false, error: "Invalid conversation id" }, { status: 400 });
+  }
 
   const account = await getWorkspaceInstagramAccount(
     workspaceId,

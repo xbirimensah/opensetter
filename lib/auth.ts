@@ -3,6 +3,7 @@ import { audit } from "@/lib/audit";
 import Credentials from "next-auth/providers/credentials";
 import Resend from "next-auth/providers/resend";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import { headers } from "next/headers";
 import { createHmac, timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/db/client";
 import { burnPasswordCheck, verifyPassword } from "@/lib/password";
@@ -28,8 +29,9 @@ export function sessionRestampProof(userId: string, passwordUpdatedAt: Date): st
 }
 
 function proofMatches(given: unknown, expected: string): boolean {
-  if (typeof given !== "string" || given.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+  if (typeof given !== "string") return false;
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export function normalizeLoginEmail(raw: unknown): string {
@@ -70,6 +72,23 @@ async function authorizePassword(
   return { id: user.id, email: user.email, name: user.name, image: user.image };
 }
 
+/** Where Auth.js itself goes after sending a link (then to pages.verifyRequest). */
+const LINK_SENT_URL = "/api/auth/verify-request?provider=resend&type=email";
+
+/**
+ * Someone asks for an email link, through the login form or by posting to
+ * Auth.js directly. Counted here so both ways share one limit, and answered
+ * the same whether or not a mail goes out: the answer never tells who has
+ * an account.
+ */
+async function mayRequestEmailLink(email: string): Promise<true | string> {
+  const ip = clientIp(await headers());
+  const withinLimit = await registerAttempt("magic-link", { email, ip });
+  if (!withinLimit) return LINK_SENT_URL;
+  await audit({ action: "auth.email_link_requested", ip, detail: { email } });
+  return (await isEmailAllowedToSignIn(email)) ? true : LINK_SENT_URL;
+}
+
 export const authConfig = {
   adapter: PrismaAdapter(prisma as unknown as AdapterPrismaClient),
   providers: [
@@ -86,9 +105,12 @@ export const authConfig = {
     }),
   ],
   callbacks: {
-    async signIn({ user, account }) {
+    async signIn({ user, account, email }) {
       // Password logins only ever match an existing user (authorize).
       if (account?.provider !== "resend") return true;
+      if (email?.verificationRequest) {
+        return mayRequestEmailLink(normalizeLoginEmail(account.providerAccountId));
+      }
       // No email link, and so no new account, for strangers.
       return isEmailAllowedToSignIn(user.email);
     },
