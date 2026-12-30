@@ -56,13 +56,16 @@ export async function resolveApiAccount(
 }
 
 /** The contact's conversation in this account. Contacts exist once they messaged the account. */
+/** Prisma's case-insensitive equals is an ILIKE: without this, "jo_a" also finds "joxa". */
+const literal = (value: string): string => value.replace(/[\\%_]/g, "\\$&");
+
 export async function findContactConversation(accountId: string, ref: ContactRef): Promise<string | null> {
   const where = ref.contactId
     ? { participantId: ref.contactId }
     : ref.username
-      ? { participantUsername: { equals: ref.username, mode: "insensitive" as const } }
+      ? { participantUsername: { equals: literal(ref.username), mode: "insensitive" as const } }
       : ref.email
-        ? { email: { equals: ref.email, mode: "insensitive" as const } }
+        ? { email: { equals: literal(ref.email), mode: "insensitive" as const } }
         : null;
   if (!where) return null;
   const row = await prisma.dmConversation.findFirst({
