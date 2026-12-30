@@ -29,13 +29,13 @@
     "better-sqlite3": "^13.0.2",
     "bullmq": "^5.76.4",
     "ioredis": "^5.10.1",
-    "next": "^16.3.8",
+    "next": "~16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "pg": "^8.20.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.8.1",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.6.0",
@@ -47,7 +47,7 @@
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "^16.3.8",
+    "eslint-config-next": "~16.4.6",
     "prisma": "^7.8.0",
     "tailwindcss": "^4",
     "tsx": "^4.22.1",
