@@ -318,13 +318,46 @@ export async function createFlow(workspaceId: string, input: CreateFlowInput) {
 
 class FlowSaveConflict extends Error {}
 
+export interface FlowUpdateGuard {
+  /** Refuse (409) when the flow changed since this updatedAt was read. */
+  expectedUpdatedAt?: string;
+  /**
+   * Refuse (403) when the change could reach people: the flow is active, or
+   * runs are still in flight (they finish on the saved steps even after a
+   * pause).
+   */
+  onlyIdle?: boolean;
+}
+
+async function assertFlowGuard(tx: Prisma.TransactionClient, flowId: string, guard: FlowUpdateGuard): Promise<void> {
+  if (!guard.expectedUpdatedAt && !guard.onlyIdle) return;
+  const row = await tx.flow.findUniqueOrThrow({ where: { id: flowId }, select: { status: true, updatedAt: true } });
+  if (guard.onlyIdle) {
+    if (row.status === "ACTIVE") {
+      throw new FlowServiceError(403, "This flow is live, so a change reaches people at once.");
+    }
+    const open = await tx.flowRun.count({ where: { flowId, status: { in: [...OPEN_RUN_STATUSES] } } });
+    if (open > 0) {
+      throw new FlowServiceError(403, `${open} ${open === 1 ? "person is" : "people are"} still inside this flow, so a change reaches them.`);
+    }
+  }
+  if (guard.expectedUpdatedAt && row.updatedAt.toISOString() !== guard.expectedUpdatedAt) {
+    throw new FlowServiceError(409, "This flow changed since you read it. Read it again and redo your change on the current version.");
+  }
+}
+
 /**
  * Updates a flow. Drafts save with rule errors (the caller shows them); a
  * flow that is or becomes ACTIVE must have none. Comment triggers are
  * synced to their Automation rows in the same transaction as the flow, and
  * every linked row's isActive follows the flow status.
  */
-export async function updateFlow(workspaceId: string, id: string, input: UpdateFlowInput) {
+export async function updateFlow(
+  workspaceId: string,
+  id: string,
+  input: UpdateFlowInput,
+  guard: FlowUpdateGuard = {}
+) {
   const existing = await prisma.flow.findFirst({
     where: { id, workspaceId: workspaceId },
     include: FLOW_INCLUDE,
@@ -417,6 +450,7 @@ export async function updateFlow(workspaceId: string, id: string, input: UpdateF
       // comment rows are still the ones this save was planned against, so two
       // concurrent saves can't both create the same trigger.
       await tx.$queryRaw`SELECT 1 FROM "Flow" WHERE "id" = ${existing.id} FOR UPDATE`;
+      await assertFlowGuard(tx, existing.id, guard);
       const current = await tx.automation.findMany({
         where: { flowId: existing.id },
         select: { id: true },

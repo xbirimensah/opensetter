@@ -239,6 +239,12 @@ const refSchema = idSchema.nullable();
 const textSchema = z.string().max(SHAPE_TEXT_MAX);
 const externalIdSchema = z.string().max(64);
 
+/** Names the allowed types when a block, button, action, step or trigger has an unknown one. */
+const typeOneOf = (...types: string[]) => ({
+  error: (issue: { code?: string }) =>
+    issue.code === "invalid_union" ? `unknown type. Use one of: ${types.join(", ")}.` : undefined,
+});
+
 const buttonSchema = z.discriminatedUnion("type", [
   z.object({
     id: idSchema,
@@ -249,7 +255,7 @@ const buttonSchema = z.discriminatedUnion("type", [
   }),
   z.object({ id: idSchema, type: z.literal("next"), title: textSchema, next: refSchema }),
   z.object({ id: idSchema, type: z.literal("flow"), title: textSchema, flowId: externalIdSchema }),
-]);
+], typeOneOf("url", "next", "flow"));
 
 const quickReplySchema = z.object({ id: idSchema, title: textSchema, next: refSchema });
 
@@ -284,7 +290,7 @@ const contentSchema = z.discriminatedUnion("type", [
   mediaContent("file"),
   z.object({ id: idSchema, type: z.literal("cards"), cards: z.array(cardSchema).max(SHAPE_LIST_MAX) }),
   z.object({ id: idSchema, type: z.literal("typing"), seconds: z.number() }),
-]);
+], typeOneOf("text", "image", "video", "audio", "file", "cards", "typing"));
 
 const ruleSchema = z.object({
   id: idSchema,
@@ -314,7 +320,7 @@ const actionSchema = z.discriminatedUnion("type", [
   z.object({ id: idSchema, type: z.literal("notify"), message: textSchema }),
   z.object({ id: idSchema, type: z.literal("pause_ai") }),
   z.object({ id: idSchema, type: z.literal("resume_ai") }),
-]);
+], typeOneOf("add_tag", "remove_tag", "set_field", "clear_field", "webhook", "notify", "pause_ai", "resume_ai"));
 
 const nodeBase = {
   id: idSchema,
@@ -367,7 +373,7 @@ const nodeSchema = z.discriminatedUnion("type", [
   }),
   z.object({ ...nodeBase, type: z.literal("start_flow"), flowId: externalIdSchema }),
   z.object({ ...nodeBase, type: z.literal("ai_handoff") }),
-]);
+], typeOneOf("message", "input", "condition", "action", "delay", "randomizer", "start_flow", "ai_handoff"));
 
 export const flowGraphShapeSchema = z.object({
   startNodeId: refSchema,
@@ -397,7 +403,7 @@ const triggerSchema = z.discriminatedUnion("type", [
   z.object({ id: idSchema, type: z.literal("welcome") }),
   z.object({ id: idSchema, type: z.literal("default_reply"), oncePer24h: z.boolean().optional() }),
   z.object({ id: idSchema, type: z.literal("new_follower") }),
-]);
+], typeOneOf("comment", "dm_keyword", "story_reply", "story_mention", "ref_link", "welcome", "default_reply", "new_follower"));
 
 export const flowTriggersShapeSchema = z.array(triggerSchema).max(FLOW_EDITOR_LIMITS.triggersMax);
 
@@ -588,7 +594,9 @@ function shapeErrors(error: z.ZodError, input: unknown, root: "graph" | "trigger
         parts.push(String(segment));
       }
     }
-    return `${prefix}${parts.length ? `, ${parts.join(", ")}` : ""}: ${issue.message}`;
+    const missing = /expected (.+), received undefined$/.exec(issue.message);
+    const message = missing ? `is missing (${missing[1]}).` : issue.message;
+    return `${prefix}${parts.length ? `, ${parts.join(", ")}` : ""}: ${message}`;
   });
 }
 
@@ -816,7 +824,7 @@ function validateCondition(node: Extract<FlowNode, { type: "condition" }>, add: 
     if (seen.has(rule.id)) add(`${where} shares its id with another rule.`);
     seen.add(rule.id);
     if (!RULE_OPS[rule.subject].includes(rule.op)) {
-      add(`${where} uses an operator that does not fit its subject.`);
+      add(`${where} uses an operator that does not fit its subject. "${rule.subject}" allows: ${RULE_OPS[rule.subject].join(", ")}.`);
       return;
     }
     if (rule.subject === "field" && !(rule.key && FIELD_NAME_PATTERN.test(rule.key))) {
@@ -1035,6 +1043,15 @@ export function lintFlow(graph: FlowGraph, options: { commentTriggered: boolean 
         else if (node.contents.length > 1) {
           warn(node, "only the first block goes out as the private reply. The rest is sent once the person taps or replies.");
         }
+        const linkOnly = firstOk && !nodeEdges(node).some((edge) => !edge.immediate);
+        for (const follower of sendsAfter(node, byId)) {
+          warn(
+            follower,
+            `follows the first message of a comment without a tap in between. Instagram allows only one private reply, so this waits until the person replies.${
+              linkOnly ? " Opening a link button does not count as a tap." : ""
+            } Put it behind a button that continues the flow.`
+          );
+        }
         for (const follower of immediateFollowers(node, byId)) {
           if (follower.type === "input") {
             warn(follower, "input step inside the first message. Instagram allows only one private reply, so this question waits until the person taps or replies.");
@@ -1149,6 +1166,25 @@ function firstSendNodes(start: FlowNode, byId: Map<string, FlowNode>): FlowNode[
     }
   }
   return found;
+}
+
+/** Messages that go out after `node` with no tap or answer in between (delays included). */
+function sendsAfter(node: FlowNode, byId: Map<string, FlowNode>): FlowNode[] {
+  const out: FlowNode[] = [];
+  const seen = new Set<string>([node.id]);
+  const targets = (from: FlowNode) =>
+    nodeEdges(from).filter((edge) => edge.to && (edge.immediate || from.type === "delay")).map((edge) => edge.to as string);
+  const stack = targets(node);
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const target = byId.get(id);
+    if (!target) continue;
+    if (target.type === "message") out.push(target);
+    else if (target.type !== "input") stack.push(...targets(target));
+  }
+  return out;
 }
 
 /** Steps the engine reaches from `node` without a wait (via next chains). */

@@ -74,22 +74,39 @@ export function postJsonGuarded(
   });
 }
 
+export interface GuardedRequestOptions {
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string;
+  timeoutMs: number;
+  allowPrivate: boolean;
+  maxBytes?: number;
+}
+
+export interface GuardedBytesResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
 /**
  * One HTTP(S) request that checks the address the socket connects to,
  * never follows redirects and stops reading past maxBytes. Callers
  * validate the URL itself (scheme, host, port) first.
  */
-export function requestGuarded(
-  url: string,
-  options: {
-    method: "GET" | "POST";
-    headers: Record<string, string>;
-    body?: string;
-    timeoutMs: number;
-    allowPrivate: boolean;
-    maxBytes?: number;
+export async function requestGuarded(url: string, options: GuardedRequestOptions): Promise<GuardedResponse> {
+  const { status, body } = await requestGuardedBytes(url, options);
+  if (status >= 300 && status < 400) {
+    throw new Error(`Answered with a redirect (${status}); redirects are not followed`);
   }
-): Promise<GuardedResponse> {
+  return { status, body: body.toString("utf8") };
+}
+
+/**
+ * The same request with the raw body and headers. A 3xx is returned with
+ * an empty body, so the caller can check the target before asking for it.
+ */
+export function requestGuardedBytes(url: string, options: GuardedRequestOptions): Promise<GuardedBytesResponse> {
   const target = new URL(url);
   const transport = target.protocol === "http:" ? http : https;
   const maxBytes = options.maxBytes ?? MAX_RESPONSE_BYTES;
@@ -110,8 +127,8 @@ export function requestGuarded(
       (response) => {
         const status = response.statusCode ?? 0;
         if (status >= 300 && status < 400) {
-          response.resume();
-          reject(new Error(`Answered with a redirect (${status}); redirects are not followed`));
+          resolve({ status, headers: response.headers, body: Buffer.alloc(0) });
+          request.destroy();
           return;
         }
         const chunks: Buffer[] = [];
@@ -124,7 +141,7 @@ export function requestGuarded(
           }
           chunks.push(chunk);
         });
-        response.on("end", () => resolve({ status, body: Buffer.concat(chunks).toString("utf8") }));
+        response.on("end", () => resolve({ status, headers: response.headers, body: Buffer.concat(chunks) }));
         response.on("error", reject);
       }
     );
