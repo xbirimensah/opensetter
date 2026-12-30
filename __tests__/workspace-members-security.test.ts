@@ -54,7 +54,11 @@ describe("workspace member rules", () => {
     registerAttempt.mockResolvedValueOnce(false);
     const res = await POST(req({ email: "Someone@example.com", role: "MEMBER" }));
     expect(res.status).toBe(429);
-    expect(registerAttempt).toHaveBeenCalledWith("invitation", { workspace: "ws1", email: "ws1:someone@example.com" });
+    // A refused address doesn't use up the workspace's daily allowance.
+    expect(registerAttempt.mock.calls).toEqual([["invitation", { email: "ws1:someone@example.com" }]]);
+    registerAttempt.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect((await POST(req({ email: "other@example.com", role: "MEMBER" }))).status).toBe(429);
+    expect(registerAttempt).toHaveBeenLastCalledWith("invitation", { workspace: "ws1" });
     expect(db.workspaceInvitation.upsert).not.toHaveBeenCalled();
   });
 

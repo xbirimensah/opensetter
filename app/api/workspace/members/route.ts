@@ -142,14 +142,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Every invitation sends an email: capped per workspace and per recipient.
-  const withinLimit = await registerAttempt("invitation", {
-    workspace: context.workspaceId,
-    email: `${context.workspaceId}:${email}`,
-  });
+  // Every invitation sends an email: capped per recipient, then per workspace,
+  // so a refused address doesn't use up the workspace's daily allowance.
+  const withinLimit =
+    (await registerAttempt("invitation", { email: `${context.workspaceId}:${email}` })) &&
+    (await registerAttempt("invitation", { workspace: context.workspaceId }));
   if (!withinLimit) {
     return NextResponse.json(
-      { success: false, error: "Too many invitations today. Try again tomorrow, or copy the invite link instead." },
+      { success: false, error: "Too many invitations today. Try again tomorrow." },
       { status: 429 }
     );
   }

@@ -8,6 +8,7 @@ import {
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { prisma } from "@/lib/db/client";
 import { getKnowledgeBackend } from "@/lib/ai-setter/knowledge";
+import { isOperatorWorkspace } from "@/lib/ai-setter/operator";
 import { normalizeAllowedHosts } from "@/lib/ai-setter/link-guard";
 import { MAX_VOICE_RULES_CHARS, SETTER_STYLE_GUIDE } from "@/lib/ai-setter/prompt";
 import { isProviderId, isSelectableProvider, PROVIDER_CATALOG } from "@/lib/ai-setter/providers/catalog";
@@ -129,6 +130,22 @@ function changedOperationalFields(
   return OPERATIONAL_FIELDS.filter(
     (field) => next[field] !== undefined && !sameValue(current[field], next[field])
   );
+}
+
+/**
+ * The server's CLIs only work for the operator's workspace. Others get one
+ * fixed answer that says nothing about the server; a selection stored
+ * earlier may stay, so their other settings still save.
+ */
+async function checkForeignCliSelection(
+  accountId: string,
+  provider: "claude-cli" | "codex-cli"
+): Promise<string | null> {
+  const stored = await prisma.aiSetterConfig.findUnique({
+    where: { instagramAccountId: accountId },
+    select: { llmProvider: true },
+  });
+  return stored?.llmProvider === provider ? null : "This provider is not available for this workspace.";
 }
 
 /**
@@ -279,7 +296,9 @@ export async function PUT(request: NextRequest) {
   }
 
   if (llmProvider && isCliProviderId(llmProvider)) {
-    const problem = await checkCliSelection(llmProvider, llmModel);
+    const problem = (await isOperatorWorkspace(workspaceId))
+      ? await checkCliSelection(llmProvider, llmModel)
+      : await checkForeignCliSelection(account.id, llmProvider);
     if (problem) {
       return NextResponse.json({ success: false, error: problem }, { status: 400 });
     }

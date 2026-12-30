@@ -68,6 +68,8 @@ function isPrivateIpv6(groups: readonly number[]): boolean {
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true; // link/site local
   if ((g0 & 0xff00) === 0xff00) return true; // multicast
+  if (g0 === 0x2001 && g1 === 0) return true; // Teredo tunnels
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1) return true; // 64:ff9b:1::/48 local NAT64
   // Forms that embed an IPv4 address: mapped, compatible, NAT64, 6to4.
   if (leadingZeros(5) && g5 === 0xffff) return isPrivateIpv4(embeddedIpv4(g6, g7));
   if (leadingZeros(6)) return isPrivateIpv4(embeddedIpv4(g6, g7));

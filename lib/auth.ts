@@ -78,8 +78,8 @@ const LINK_SENT_URL = "/api/auth/verify-request?provider=resend&type=email";
 /**
  * Someone asks for an email link, through the login form or by posting to
  * Auth.js directly. Counted here so both ways share one limit, and answered
- * the same whether or not a mail goes out: the answer never tells who has
- * an account.
+ * the same whether or not a mail goes out, so the answer itself doesn't tell
+ * who has an account.
  */
 async function mayRequestEmailLink(email: string): Promise<true | string> {
   const ip = clientIp(await headers());

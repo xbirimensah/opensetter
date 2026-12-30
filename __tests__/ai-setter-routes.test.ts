@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
+  isOperatorWorkspace: vi.fn(),
   getCurrentWorkspaceContext: vi.fn(),
   getWorkspaceInstagramAccount: vi.fn(),
   listProviderStatuses: vi.fn(),
@@ -37,7 +38,7 @@ vi.mock("@/lib/workspace-access", () => ({
 // The server's own CLIs and env fallback are only listed for the operator.
 vi.mock("@/lib/ai-setter/operator", async (original) => ({
   ...(await original<typeof import("@/lib/ai-setter/operator")>()),
-  isOperatorWorkspace: async () => true,
+  isOperatorWorkspace: mocks.isOperatorWorkspace,
 }));
 vi.mock("@/lib/instagram-accounts", () => ({
   getWorkspaceInstagramAccount: mocks.getWorkspaceInstagramAccount,
@@ -113,6 +114,7 @@ beforeEach(() => {
     role: "OWNER",
   });
   mocks.getWorkspaceInstagramAccount.mockResolvedValue({ id: "acc_1", workspaceId: "ws_1" });
+  mocks.isOperatorWorkspace.mockResolvedValue(true);
   mocks.listProviderStatuses.mockResolvedValue([]);
   mocks.discoverCliProviders.mockResolvedValue(CLI_STATUSES);
 });
@@ -409,6 +411,31 @@ describe("/api/ai-setter/config provider selection", () => {
       jsonRequest("/api/ai-setter/config", "PUT", { ...basePayload, llmProvider: "claude-cli", llmModel: "claude-sonnet-5-5" })
     );
     expect(response.status).toBe(200);
+  });
+
+  it("answers other workspaces the same for every CLI, without looking at the server", async () => {
+    mocks.isOperatorWorkspace.mockResolvedValue(false);
+    const errors = [];
+    for (const llmProvider of ["claude-cli", "codex-cli"]) {
+      const response = await configRoute.PUT(
+        jsonRequest("/api/ai-setter/config", "PUT", { ...basePayload, llmProvider, llmModel: null })
+      );
+      expect(response.status).toBe(400);
+      errors.push((await response.json()).error);
+    }
+    expect(new Set(errors).size).toBe(1);
+    expect(mocks.discoverCliProviders).not.toHaveBeenCalled();
+    expect(mocks.prisma.aiSetterConfig.upsert).not.toHaveBeenCalled();
+  });
+
+  it("still saves other settings when a CLI was already stored", async () => {
+    mocks.isOperatorWorkspace.mockResolvedValue(false);
+    mocks.prisma.aiSetterConfig.findUnique.mockResolvedValue({ llmProvider: "claude-cli", llmModel: null });
+    const response = await configRoute.PUT(
+      jsonRequest("/api/ai-setter/config", "PUT", { ...basePayload, llmProvider: "claude-cli", llmModel: null })
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.discoverCliProviders).not.toHaveBeenCalled();
   });
 
   it("rejects a CLI that is not installed on the server", async () => {

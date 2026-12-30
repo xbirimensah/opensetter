@@ -153,6 +153,9 @@ describe("base URL safety", () => {
       expect(validateProviderBaseUrl(url, { allowPrivate: false }).ok).toBe(false);
     }
     expect(isPrivateAddress("::ffff:a9fe:a9fe")).toBe(true);
+    expect(isPrivateAddress("64:ff9b:1::a9fe:a9fe")).toBe(true);
+    expect(isPrivateAddress("2001:0:4136:e378:8000:63bf:3fff:fdd2")).toBe(true);
+    expect(isPrivateAddress("2001:4860:4860::8888")).toBe(false);
     expect(isPrivateAddress("198.18.0.1")).toBe(true);
     expect(isPrivateAddress("192.0.0.8")).toBe(true);
     expect(isPrivateAddress("2606:4700:4700::1111")).toBe(false);

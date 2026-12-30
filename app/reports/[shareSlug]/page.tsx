@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { isInstagramPostUrl } from "@/lib/flows/comment-triggers";
 import { getCampaignReportBySlug } from "@/lib/reports/data";
 
 type ReportPageProps = {
@@ -281,7 +282,7 @@ export default async function ReportPage({ params }: ReportPageProps) {
             <div>
               <dt className="text-caption text-faint">Source post</dt>
               <dd className="mt-2">
-                {report.campaign.postUrl ? (
+                {report.campaign.postUrl && isInstagramPostUrl(report.campaign.postUrl) ? (
                   <a
                     href={report.campaign.postUrl}
                     target="_blank"
