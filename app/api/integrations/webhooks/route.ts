@@ -8,10 +8,12 @@ import {
   createEndpointSchema,
   ENDPOINT_VIEW_SELECT,
   MAX_ENDPOINTS,
+  notManager,
   readJson,
   requireIntegrationManager,
   toEndpointView,
 } from "@/lib/integrations/manage";
+import { writeAsManager } from "@/lib/integrations/member-access";
 
 export async function GET() {
   const access = await requireIntegrationManager();
@@ -36,10 +38,19 @@ export async function POST(request: NextRequest) {
   if (count >= MAX_ENDPOINTS) return badRequest(`A workspace can have up to ${MAX_ENDPOINTS} webhooks.`);
 
   const secret = newWebhookSecret();
-  const row = await prisma.webhookEndpoint.create({
-    data: { workspaceId, url: parsed.data.url, events: parsed.data.events, secret: encryptToken(secret) },
-    select: ENDPOINT_VIEW_SELECT,
-  });
+  const row = await writeAsManager({ workspaceId, userId }, (tx) =>
+    tx.webhookEndpoint.create({
+      data: {
+        workspaceId,
+        url: parsed.data.url,
+        urlSetById: userId,
+        events: parsed.data.events,
+        secret: encryptToken(secret),
+      },
+      select: ENDPOINT_VIEW_SELECT,
+    })
+  );
+  if (!row) return notManager();
   await audit({
     action: "webhooks.endpoint_saved",
     workspaceId,

@@ -7,10 +7,12 @@ import {
   badRequest,
   createApiKeySchema,
   MAX_API_KEYS,
+  notManager,
   readJson,
   requireIntegrationManager,
   toApiKeyView,
 } from "@/lib/integrations/manage";
+import { writeAsManager } from "@/lib/integrations/member-access";
 
 export async function GET() {
   const access = await requireIntegrationManager();
@@ -35,17 +37,20 @@ export async function POST(request: NextRequest) {
   if (count >= MAX_API_KEYS) return badRequest(`A workspace can have up to ${MAX_API_KEYS} API keys.`);
 
   const { key, prefix, keyHash } = generateApiKey();
-  const row = await prisma.apiKey.create({
-    data: {
-      workspaceId,
-      name: parsed.data.name,
-      mcpLiveActions: parsed.data.mcpLiveActions,
-      prefix,
-      keyHash,
-      createdById: userId,
-    },
-    select: API_KEY_VIEW_SELECT,
-  });
+  const row = await writeAsManager({ workspaceId, userId }, (tx) =>
+    tx.apiKey.create({
+      data: {
+        workspaceId,
+        name: parsed.data.name,
+        mcpLiveActions: parsed.data.mcpLiveActions,
+        prefix,
+        keyHash,
+        createdById: userId,
+      },
+      select: API_KEY_VIEW_SELECT,
+    })
+  );
+  if (!row) return notManager();
   await audit({ action: "api_keys.created", workspaceId, actorUserId: userId, detail: { keyId: row.id, prefix, mcpLiveActions: row.mcpLiveActions } });
   return NextResponse.json({ success: true, data: { key: toApiKeyView(row), secret: key } }, { status: 201 });
 }

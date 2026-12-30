@@ -29,6 +29,7 @@ export type AuditAction =
   | "contacts.exported"
   | "webhooks.endpoint_saved"
   | "webhooks.endpoint_removed"
+  | "webhooks.endpoint_paused"
   | "api_keys.created"
   | "api_keys.revoked"
   | "mcp.connected"

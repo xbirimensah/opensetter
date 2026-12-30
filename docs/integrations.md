@@ -6,7 +6,9 @@ OpenSetter talks to Zapier, Make, n8n or your own code in two directions:
 - **API (in):** update a contact or start a flow with an API key.
 
 Both are set up under **Settings > Integrations** and only owners and
-admins can see or change them. To build flows by talking to Claude, see
+admins can see or change them. When an admin is removed or becomes a member,
+the API keys they created in that account are revoked and the webhooks whose
+address they set are paused. Resume a webhook only if you know its address. To build flows by talking to Claude, see
 [mcp.md](mcp.md).
 
 ## Webhooks

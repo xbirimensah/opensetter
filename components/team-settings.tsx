@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { SelectChevron } from "@/components/account-select";
+import { demoteWarning, removeWarning } from "@/lib/member-access-warning";
 
 type Role = "OWNER" | "ADMIN" | "MEMBER";
 
@@ -21,6 +22,8 @@ interface MembersData {
     role: Role;
     createdAt: string;
     user: { id: string; email: string | null; name: string | null };
+    /** Only sent to people who manage the account. */
+    integrations?: { apiKeys: number; webhooks: number };
   }>;
   invitations: Array<{
     id: string;
@@ -99,10 +102,18 @@ export default function TeamSettings({ accountName }: { accountName: string }) {
     });
   }
 
+  function accessOf({ user, role, integrations }: MembersData["members"][number]) {
+    return { display: user.name ?? user.email ?? "this person", accountName, role, integrations };
+  }
+
   function remove(member: MembersData["members"][number]) {
-    const display = member.user.name ?? member.user.email ?? "this person";
-    if (!confirm(`Remove ${display} from ${accountName}? They lose access to this account right away.`)) return;
+    if (!confirm(removeWarning(accessOf(member)))) return;
     void run(`remove:${member.id}`, "DELETE", { memberId: member.id });
+  }
+
+  function changeRole(member: MembersData["members"][number], role: string) {
+    if (role === "MEMBER" && !confirm(demoteWarning(accessOf(member)))) return;
+    void run(`role:${member.id}`, "PATCH", { memberId: member.id, role });
   }
 
   return (
@@ -147,9 +158,7 @@ export default function TeamSettings({ accountName }: { accountName: string }) {
                       id={`role-${member.id}`}
                       value={member.role}
                       disabled={busy !== null}
-                      onChange={(event) =>
-                        void run(`role:${member.id}`, "PATCH", { memberId: member.id, role: event.target.value })
-                      }
+                      onChange={(event) => changeRole(member, event.target.value)}
                       className="field appearance-none py-1.5 pr-9 text-footnote"
                     >
                       <option value="MEMBER">Member</option>

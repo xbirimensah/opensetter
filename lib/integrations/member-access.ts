@@ -1,0 +1,89 @@
+/**
+ * Integrations belong to the workspace but act for whoever set them up: an
+ * API key keeps working and a webhook keeps receiving contact data. Both end
+ * when that person stops managing the workspace.
+ */
+
+import type { Prisma } from "@/app/generated/prisma/client";
+import { audit } from "@/lib/audit";
+import { prisma } from "@/lib/db/client";
+import { canManageWorkspace, type WorkspaceContext } from "@/lib/workspace-access";
+
+export interface EndedIntegrations {
+  keyIds: string[];
+  endpointIds: string[];
+}
+
+/**
+ * Revoke their API keys and pause the webhooks whose address they set, in
+ * this workspace only. Call it after the membership change, in the same
+ * transaction: writeAsManager relies on that order.
+ */
+export async function endIntegrationsOf(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  userId: string
+): Promise<EndedIntegrations> {
+  const keys = await tx.apiKey.updateManyAndReturn({
+    where: { workspaceId, createdById: userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+    select: { id: true },
+  });
+  const endpoints = await tx.webhookEndpoint.updateManyAndReturn({
+    where: { workspaceId, urlSetById: userId, isActive: true },
+    data: { isActive: false },
+    select: { id: true },
+  });
+  return { keyIds: keys.map((row) => row.id), endpointIds: endpoints.map((row) => row.id) };
+}
+
+/** One audit entry per key and webhook, after the transaction committed. */
+export async function auditEndedIntegrations(
+  ended: EndedIntegrations,
+  ids: { workspaceId: string; actorUserId: string; userId: string }
+): Promise<void> {
+  const { workspaceId, actorUserId, userId } = ids;
+  await Promise.all([
+    ...ended.keyIds.map((keyId) =>
+      audit({ action: "api_keys.revoked", workspaceId, actorUserId, detail: { keyId, createdByUserId: userId } })
+    ),
+    ...ended.endpointIds.map((endpointId) =>
+      audit({ action: "webhooks.endpoint_paused", workspaceId, actorUserId, detail: { endpointId, setByUserId: userId } })
+    ),
+  ]);
+}
+
+/**
+ * Run a write only while the caller still manages the workspace; null when
+ * they no longer do. The lock on their membership makes a removal wait for
+ * this write (and then end it too), or this write see the removal.
+ */
+export async function writeAsManager<T>(
+  context: Pick<WorkspaceContext, "workspaceId" | "userId">,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T | null> {
+  return prisma.$transaction(async (tx) => {
+    const [membership] = await tx.$queryRaw<Array<{ role: WorkspaceContext["role"] }>>`
+      SELECT "role"::text AS "role" FROM "WorkspaceMember"
+      WHERE "workspaceId" = ${context.workspaceId} AND "userId" = ${context.userId}
+      FOR SHARE`;
+    return membership && canManageWorkspace(membership.role) ? write(tx) : null;
+  });
+}
+
+export interface IntegrationCounts {
+  apiKeys: number;
+  webhooks: number;
+}
+
+/** What would stop working, per person, for the warning before a removal. */
+export async function countIntegrationsByUser(workspaceId: string): Promise<(userId: string) => IntegrationCounts> {
+  const [keys, endpoints] = await Promise.all([
+    prisma.apiKey.findMany({ where: { workspaceId, revokedAt: null }, select: { createdById: true } }),
+    prisma.webhookEndpoint.findMany({ where: { workspaceId, isActive: true }, select: { urlSetById: true } }),
+  ]);
+  return (userId) => ({
+    apiKeys: keys.filter((row) => row.createdById === userId).length,
+    webhooks: endpoints.filter((row) => row.urlSetById === userId).length,
+  });
+}

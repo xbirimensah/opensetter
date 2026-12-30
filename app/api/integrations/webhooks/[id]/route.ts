@@ -4,11 +4,13 @@ import { audit } from "@/lib/audit";
 import {
   badRequest,
   ENDPOINT_VIEW_SELECT,
+  notManager,
   readJson,
   requireIntegrationManager,
   toEndpointView,
   updateEndpointSchema,
 } from "@/lib/integrations/manage";
+import { writeAsManager } from "@/lib/integrations/member-access";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -24,7 +26,13 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
   if (!parsed.success) return badRequest(parsed.error);
 
   const { workspaceId, userId } = access.context;
-  const { count } = await prisma.webhookEndpoint.updateMany({ where: { id, workspaceId }, data: parsed.data });
+  const { url } = parsed.data;
+  const count = await writeAsManager({ workspaceId, userId }, async (tx) => {
+    // A new address belongs to whoever set it; sending the old one again changes nothing.
+    if (url) await tx.webhookEndpoint.updateMany({ where: { id, workspaceId, url: { not: url } }, data: { urlSetById: userId } });
+    return (await tx.webhookEndpoint.updateMany({ where: { id, workspaceId }, data: parsed.data })).count;
+  });
+  if (count === null) return notManager();
   if (count === 0) return notFound();
   const row = await prisma.webhookEndpoint.findFirst({ where: { id, workspaceId }, select: ENDPOINT_VIEW_SELECT });
   if (!row) return notFound();

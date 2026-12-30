@@ -4,6 +4,7 @@ import { sendInviteEmail } from "@/lib/workspace-invite-email";
 import { z } from "zod";
 import { registerAttempt } from "@/lib/login-throttle";
 import { prisma } from "@/lib/db/client";
+import { auditEndedIntegrations, countIntegrationsByUser, endIntegrationsOf } from "@/lib/integrations/member-access";
 import { endConnectionsOf } from "@/lib/oauth/tokens";
 import {
   buildInvitationUrl,
@@ -69,10 +70,13 @@ async function getMemberPayload(
 
   // Invite links are bearer links: only people who manage the workspace see them.
   const canSeeLinks = currentUserRole ? canManageWorkspace(currentUserRole) : false;
+  const integrationsOf = canSeeLinks ? await countIntegrationsByUser(workspaceId) : null;
   return {
     ...(currentUserRole ? { currentUserRole } : {}),
     ...(currentUserId ? { currentUserId } : {}),
-    members,
+    members: integrationsOf
+      ? members.map((member) => ({ ...member, integrations: integrationsOf(member.user.id) }))
+      : members,
     invitations: invitations.map(({ token, ...invitation }) => ({
       ...invitation,
       ...(canSeeLinks ? { inviteUrl: buildInvitationUrl(token) } : {}),
@@ -243,17 +247,28 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  await prisma.workspaceMember.update({
-    where: { id: member.id },
-    data: { role: parsed.data.role },
+  const keepsManaging = canManageWorkspace(parsed.data.role);
+  const ended = await prisma.$transaction(async (tx) => {
+    await tx.workspaceMember.update({
+      where: { id: member.id },
+      data: { role: parsed.data.role },
+    });
+    return keepsManaging ? null : endIntegrationsOf(tx, context.workspaceId, member.userId);
   });
-  if (!canManageWorkspace(parsed.data.role)) await endConnectionsOf(context.workspaceId, member.userId);
+  if (!keepsManaging) await endConnectionsOf(context.workspaceId, member.userId);
   await audit({
     action: "workspace.member_role_changed",
     workspaceId: context.workspaceId,
     actorUserId: context.userId,
     detail: { memberUserId: member.userId, from: member.role, to: parsed.data.role },
   });
+  if (ended) {
+    await auditEndedIntegrations(ended, {
+      workspaceId: context.workspaceId,
+      actorUserId: context.userId,
+      userId: member.userId,
+    });
+  }
 
   return NextResponse.json({
     success: true,
@@ -301,13 +316,21 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await prisma.workspaceMember.delete({ where: { id: member.id } });
+    const ended = await prisma.$transaction(async (tx) => {
+      await tx.workspaceMember.delete({ where: { id: member.id } });
+      return endIntegrationsOf(tx, context.workspaceId, member.userId);
+    });
     await endConnectionsOf(context.workspaceId, member.userId);
     await audit({
       action: "workspace.member_removed",
       workspaceId: context.workspaceId,
       actorUserId: context.userId,
       detail: { memberUserId: member.userId, role: member.role },
+    });
+    await auditEndedIntegrations(ended, {
+      workspaceId: context.workspaceId,
+      actorUserId: context.userId,
+      userId: member.userId,
     });
   }
 

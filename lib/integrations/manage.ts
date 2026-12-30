@@ -21,16 +21,15 @@ export async function requireIntegrationManager(): Promise<
   if (!context) {
     return { ok: false, response: NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 }) };
   }
-  if (!canManageWorkspace(context.role)) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { success: false, error: "Only workspace owners and admins can manage integrations." },
-        { status: 403 }
-      ),
-    };
-  }
+  if (!canManageWorkspace(context.role)) return { ok: false, response: notManager() };
   return { ok: true, context };
+}
+
+export function notManager(): NextResponse {
+  return NextResponse.json(
+    { success: false, error: "Only workspace owners and admins can manage integrations." },
+    { status: 403 }
+  );
 }
 
 const urlSchema = z

@@ -29,6 +29,8 @@ const mocks = vi.hoisted(() => ({
     dmConversation: { findUnique: vi.fn(), findFirst: vi.fn() },
     instagramAccount: { findMany: vi.fn() },
     flow: { findFirst: vi.fn() },
+    $queryRaw: vi.fn(async () => [{ role: "OWNER" }]),
+    $transaction: vi.fn(async (run: (tx: unknown) => unknown): Promise<unknown> => run(mocks.prisma)),
   },
 }));
 

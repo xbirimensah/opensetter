@@ -902,6 +902,8 @@ model WebhookEndpoint {
   /// Subscribed event types (lib/integrations/events.ts WEBHOOK_EVENTS).
   events         String[]  @default([])
   isActive       Boolean   @default(true)
+  /// Who set the current url. Paused when they stop managing the workspace.
+  urlSetById     String?
   lastDeliveryAt DateTime?
   /// HTTP status of the last attempt; 0 when the request itself failed.
   lastStatus     Int?

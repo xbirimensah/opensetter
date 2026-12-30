@@ -8,6 +8,9 @@ const db = vi.hoisted(() => ({
   workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => ({ token: "tok" })), updateMany: vi.fn() },
   user: { findUnique: vi.fn() },
   mcpConnection: { findMany: vi.fn(async () => []) },
+  apiKey: { findMany: vi.fn(async () => []), updateManyAndReturn: vi.fn(async () => []) },
+  webhookEndpoint: { findMany: vi.fn(async () => []), updateManyAndReturn: vi.fn(async () => []) },
+  $transaction: vi.fn(async (run: (tx: unknown) => unknown): Promise<unknown> => run(db)),
 }));
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
 const registerAttempt = vi.hoisted(() => vi.fn(async () => true));

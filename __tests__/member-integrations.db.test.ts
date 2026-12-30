@@ -1,0 +1,219 @@
+/**
+ * What a person set up in a workspace ends with their right to manage it:
+ * API keys are revoked and webhooks paused, in the same transaction as the
+ * membership change. Real route handlers against a scratch Postgres
+ * (ISOLATION_DATABASE_URL, migrations applied). Never point it at production.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const DB_URL = process.env.ISOLATION_DATABASE_URL;
+const session = vi.hoisted(() => ({ userId: null as string | null, cookie: undefined as string | undefined }));
+vi.mock("@/lib/auth", () => ({
+  getCurrentUserId: async () => session.userId,
+  auth: async () => (session.userId ? { user: { id: session.userId } } : null),
+}));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => (session.cookie ? { name, value: session.cookie } : undefined) }),
+  headers: async () => new Headers(),
+}));
+vi.mock("@/lib/meta/oauth", () => ({ encryptToken: (v: string) => `enc:${v}`, decryptToken: (v: string) => v.slice(4) }));
+
+const DOMAIN = "@member-integrations.test";
+const req = (method: string, body: unknown) =>
+  new NextRequest("https://app.test/x", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace", () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prisma: any;
+  let owner: string, admin: string, other: string, ws: string, ws2: string, adminMember: string;
+
+  const as = (userId: string, workspace = ws) => {
+    session.userId = userId;
+    session.cookie = workspace;
+  };
+  const createKey = async (name: string) => {
+    const { POST } = await import("@/app/api/integrations/api-keys/route");
+    return POST(req("POST", { name }));
+  };
+  const createHook = async (url: string) => {
+    const { POST } = await import("@/app/api/integrations/webhooks/route");
+    const res = await POST(req("POST", { url, events: ["contact.email_captured"] }));
+    return (await res.json()).data.endpoint.id as string;
+  };
+  const patchHook = async (id: string, body: unknown) => {
+    const { PATCH } = await import("@/app/api/integrations/webhooks/[id]/route");
+    return PATCH(req("PATCH", body), { params: Promise.resolve({ id }) });
+  };
+  const members = () => import("@/app/api/workspace/members/route");
+  const remove = async () => (await members()).DELETE(req("DELETE", { memberId: adminMember }));
+  const demote = async () => (await members()).PATCH(req("PATCH", { memberId: adminMember, role: "MEMBER" }));
+  const liveKeys = async () =>
+    (await prisma.apiKey.findMany({ where: { workspaceId: { in: [ws, ws2] }, revokedAt: null }, orderBy: { name: "asc" } })).map(
+      (k: { name: string }) => k.name
+    );
+  const isActive = async (id: string) => (await prisma.webhookEndpoint.findUnique({ where: { id } })).isActive;
+  const clean = async () => {
+    await prisma.workspace.deleteMany({ where: { owner: { email: { endsWith: DOMAIN } } } });
+    await prisma.user.deleteMany({ where: { email: { endsWith: DOMAIN } } });
+  };
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = DB_URL;
+    ({ prisma } = await import("@/lib/db/client"));
+  });
+  afterAll(async () => {
+    if (prisma) await clean();
+  });
+
+  beforeEach(async () => {
+    await clean();
+    const user = async (key: string) => (await prisma.user.create({ data: { email: `${key}${DOMAIN}`, name: key } })).id;
+    [owner, admin, other] = [await user("owner"), await user("admin"), await user("other")];
+    const workspace = async (name: string) =>
+      (
+        await prisma.workspace.create({
+          data: {
+            name,
+            ownerId: owner,
+            members: {
+              create: [
+                { userId: owner, role: "OWNER" },
+                { userId: admin, role: "ADMIN" },
+                { userId: other, role: "ADMIN" },
+              ],
+            },
+          },
+        })
+      ).id;
+    [ws, ws2] = [await workspace("one"), await workspace("two")];
+    adminMember = (await prisma.workspaceMember.findFirst({ where: { workspaceId: ws, userId: admin } })).id;
+  });
+
+  for (const [label, change] of [
+    ["removal", remove],
+    ["demotion to member", demote],
+  ] as const) {
+    it(`${label} revokes their keys and pauses their webhooks here, and nothing else`, async () => {
+      as(admin);
+      const secret = (await (await createKey("admin-here")).json()).data.secret as string;
+      const hook = await createHook("https://admin.example.com/x");
+      as(admin, ws2);
+      await createKey("admin-elsewhere");
+      const hookElsewhere = await createHook("https://admin.example.com/y");
+      as(other);
+      await createKey("other-here");
+      const hookOther = await createHook("https://other.example.com/x");
+      const { authenticateApiRequest } = await import("@/lib/integrations/api-keys");
+      const call = () => authenticateApiRequest(new Request("https://app.test/api/v1/x", { headers: { Authorization: `Bearer ${secret}` } }));
+      expect((await call()).ok).toBe(true);
+
+      as(owner);
+      expect((await change()).status).toBe(200);
+
+      expect((await call()).ok).toBe(false);
+      expect(await liveKeys()).toEqual(["admin-elsewhere", "other-here"]);
+      expect([await isActive(hook), await isActive(hookElsewhere), await isActive(hookOther)]).toEqual([false, true, true]);
+
+      const events = await prisma.operationalEvent.findMany({ where: { workspaceId: ws, source: "AUDIT" } });
+      const find = (message: string) => events.filter((e: { message: string }) => e.message === message);
+      const key = await prisma.apiKey.findFirst({ where: { workspaceId: ws, name: "admin-here" } });
+      expect(find("api_keys.revoked").map((e: { payload: unknown }) => e.payload)).toEqual([
+        expect.objectContaining({ actorUserId: owner, keyId: key.id, createdByUserId: admin }),
+      ]);
+      expect(find("webhooks.endpoint_paused").map((e: { payload: unknown }) => e.payload)).toEqual([
+        expect.objectContaining({ actorUserId: owner, endpointId: hook, setByUserId: admin }),
+      ]);
+      expect(JSON.stringify(events)).not.toContain(secret);
+    });
+  }
+
+  it("keeps the keys of someone whose new role may still manage", async () => {
+    as(admin);
+    await createKey("admin-here");
+    as(owner);
+    const { PATCH } = await members();
+    expect((await PATCH(req("PATCH", { memberId: adminMember, role: "ADMIN" }))).status).toBe(200);
+    expect(await liveKeys()).toEqual(["admin-here"]);
+  });
+
+  it("does not bring keys back when the person is promoted again", async () => {
+    as(admin);
+    await createKey("admin-here");
+    as(owner);
+    await demote();
+    const { PATCH } = await members();
+    await PATCH(req("PATCH", { memberId: adminMember, role: "ADMIN" }));
+    expect(await liveKeys()).toEqual([]);
+  });
+
+  it("follows whoever last changed a webhook's address, not edits that keep it", async () => {
+    as(other);
+    const taken = await createHook("https://other.example.com/x");
+    as(admin);
+    const kept = await createHook("https://admin.example.com/x");
+    await patchHook(taken, { url: "https://admin.example.com/taken" });
+    as(other);
+    await patchHook(kept, { url: "https://admin.example.com/x", events: ["flow.completed"] });
+    as(owner);
+    await remove();
+    expect([await isActive(taken), await isActive(kept)]).toEqual([false, false]);
+  });
+
+  it("changes neither the membership nor the keys when one of them fails", async () => {
+    as(admin);
+    await createKey("admin-here");
+    await prisma.$executeRawUnsafe(
+      `CREATE OR REPLACE FUNCTION refuse_revoke() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+    );
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER refuse_revoke BEFORE UPDATE OF "revokedAt" ON "ApiKey" FOR EACH ROW EXECUTE FUNCTION refuse_revoke()`
+    );
+    try {
+      as(owner);
+      await expect(remove()).rejects.toThrow();
+      await expect(demote()).rejects.toThrow();
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER refuse_revoke ON "ApiKey"`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION refuse_revoke()`);
+    }
+    expect((await prisma.workspaceMember.findUnique({ where: { id: adminMember } }))?.role).toBe("ADMIN");
+    expect(await liveKeys()).toEqual(["admin-here"]);
+  });
+
+  it("refuses keys and webhook changes that overlap with the removal", async () => {
+    as(admin);
+    const hook = await createHook("https://admin.example.com/x");
+    const { POST: postHook } = await import("@/app/api/integrations/webhooks/route");
+    const pending: Array<Promise<Response>> = [];
+    await prisma.$transaction(async (tx: typeof prisma) => {
+      await tx.workspaceMember.delete({ where: { id: adminMember } });
+      await tx.webhookEndpoint.updateMany({ where: { workspaceId: ws }, data: { isActive: false } });
+      // They still see the old membership and pass the first check.
+      pending.push(
+        createKey("late"),
+        postHook(req("POST", { url: "https://admin.example.com/late", events: ["flow.completed"] })),
+        patchHook(hook, { isActive: true })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect((await Promise.all(pending)).map((res) => res.status)).toEqual([403, 403, 403]);
+    expect(await liveKeys()).toEqual([]);
+    expect(await prisma.webhookEndpoint.count({ where: { workspaceId: ws, isActive: true } })).toBe(0);
+  });
+
+  it("tells managers, not members, what would stop working", async () => {
+    as(admin);
+    await createKey("admin-here");
+    await createHook("https://admin.example.com/x");
+    const { GET } = await members();
+    as(owner);
+    const { data } = await (await GET()).json();
+    const row = (userId: string) => data.members.find((m: { user: { id: string } }) => m.user.id === userId);
+    expect(row(admin).integrations).toEqual({ apiKeys: 1, webhooks: 1 });
+    expect(row(other).integrations).toEqual({ apiKeys: 0, webhooks: 0 });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: ws, userId: other }, data: { role: "MEMBER" } });
+    as(other);
+    expect(JSON.stringify(await (await GET()).json())).not.toContain('"integrations"');
+  });
+});
