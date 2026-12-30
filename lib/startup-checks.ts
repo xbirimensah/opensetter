@@ -27,6 +27,13 @@ export function checkEnvironment(env: Record<string, string | undefined> = proce
   if (!parsed.success) {
     for (const issue of parsed.error.issues) errors.push(`${issue.path.join(".")}: ${issue.message}`);
   }
+  const hasUnifiedLogin = Boolean(env.META_APP_ID && env.META_LOGIN_CONFIG_ID);
+  const hasInstagramLogin = Boolean(env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET);
+  if (!hasUnifiedLogin && !hasInstagramLogin) {
+    errors.push(
+      "No Instagram login configured: set META_APP_ID and META_LOGIN_CONFIG_ID (or, for an app with Instagram Login, INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET), see docs/setup.md"
+    );
+  }
   for (const name of SECRET_NAMES) {
     if (env[name] && EXAMPLE_VALUES.has(env[name] as string)) {
       errors.push(`${name} still has the example value from .env.example; generate a real one`);

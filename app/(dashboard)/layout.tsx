@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import DashboardShell from "@/components/dashboard-shell";
+import { ConnectionBanner } from "@/components/instagram/connection-banner";
+import { listConnectionAlerts } from "@/lib/instagram/connection-alerts";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { isOperatorEmail } from "@/lib/ai-setter/operator";
@@ -24,9 +26,10 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  const [instagramAccountCount, workspaces] = await Promise.all([
+  const [instagramAccountCount, workspaces, connectionAlerts] = await Promise.all([
     prisma.instagramAccount.count({ where: { workspaceId: context.workspaceId } }),
     listWorkspaceMemberships(context.userId),
+    listConnectionAlerts(context.workspaceId),
   ]);
 
   return (
@@ -37,6 +40,7 @@ export default async function DashboardLayout({
       activeWorkspaceId={context.workspaceId}
       canAddAccounts={isOperatorEmail(session.user.email)}
     >
+      <ConnectionBanner messages={connectionAlerts} />
       {children}
     </DashboardShell>
   );

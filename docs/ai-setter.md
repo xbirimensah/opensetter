@@ -156,8 +156,8 @@ workspaces must not share the server's CLI subscription.
   the account (webhook echoes plus the official-API reconciler; nothing
   is fetched from other accounts). The card shows how many DMs are
   mirrored and how many are hand-typed, so an empty mirror (e.g. after
-  disconnecting and reconnecting the Instagram account, since disconnect
-  deletes its mirror, or while its token is expired) is visible instead
+  deleting the data of the Instagram account, or while its token is
+  expired) is visible instead
   of looking like a failed rebuild. If the rebuild response is lost (proxy timeout, phone left
   the page), the card asks the server for the corpus status until the
   rebuild is confirmed done, still running, or not applied. Only human-typed outbound text, with

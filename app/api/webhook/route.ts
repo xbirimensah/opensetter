@@ -16,6 +16,7 @@ import {
   POSTBACK_JOB_NAME,
   REFERRAL_JOB_NAME,
 } from "@/lib/queue/client";
+import { keepConnectedEntries, recordLiveEvents } from "@/lib/instagram/live-events";
 import { applyMessageUpdates } from "@/lib/meta/message-updates";
 import { hasBlockingFlowRun } from "@/lib/flows/service";
 import { Prisma } from "@/app/generated/prisma/client";
@@ -124,9 +125,18 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (!webhookEnvelope.safeParse(payload).success) {
+  const envelope = webhookEnvelope.safeParse(payload);
+  if (!envelope.success) {
     return NextResponse.json({ success: false, error: "Unexpected payload shape" }, { status: 400 });
   }
+  // A subscribed Facebook Page also reports its own Messenger chats. They are
+  // none of our business: not stored, not processed.
+  if (envelope.data.object === "page") return NextResponse.json({ success: true }, { status: 200 });
+
+  const entries = await keepConnectedEntries(envelope.data.entry);
+  if (entries.length === 0) return NextResponse.json({ success: true }, { status: 200 });
+  payload = { ...(payload as object), entry: entries };
+  await recordLiveEvents(entries);
 
   const webhookEvent = await prisma.webhookEvent.create({
     data: {

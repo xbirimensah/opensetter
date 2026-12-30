@@ -78,7 +78,7 @@ DATABASE_URL="postgresql://...proxy.rlwy.net.../railway" npm run db:migrate
 
 Note on crons: Vercel's free plan allows each cron to run at most once per day. The repo's crons are set to daily for that reason. The comment polling reconciler does not use a Vercel cron; it runs inside the Railway worker on its own interval, so the free plan is not a constraint there.
 
-Optional custom domain: if you want `opensetter.yoursite.com` instead of the Vercel URL, add it in Vercel under Domains and make it primary. Then update `NEXTAUTH_URL` and the two Meta URLs (Step 7 and Step 8 below) to the new domain, and update the worker's `NEXTAUTH_URL` too, or tracked links in DMs will point at the old domain.
+Optional custom domain: if you want `opensetter.yoursite.com` instead of the Vercel URL, add it in Vercel under Domains and make it primary. Then update `NEXTAUTH_URL` and the two Meta URLs (Step 6 and Step 7 below) to the new domain, and update the worker's `NEXTAUTH_URL` too, or tracked links in DMs will point at the old domain.
 
 ## Environment variables
 
@@ -95,9 +95,10 @@ Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway
 | `RESEND_API_KEY` | Resend key. Login is email magic links only, so without this nobody can sign in. |
 | `EMAIL_FROM` | A sender on a domain you verified in Resend. The placeholder will not deliver. |
 | `META_GRAPH_API_VERSION` | Graph API version, for example `v25.0`. |
-| `INSTAGRAM_APP_ID` | From the Meta app, see Step 6. |
-| `INSTAGRAM_APP_SECRET` | From the Meta app. |
-| `FACEBOOK_APP_SECRET` | From the Meta app. |
+| `META_APP_ID` | From the Meta app, see Step 5. |
+| `META_LOGIN_CONFIG_ID` | The login configuration of the Meta app, see Step 5. |
+| `FACEBOOK_APP_SECRET` | From the Meta app, see Step 5. |
+| `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | Only for [older Meta apps](#older-meta-apps-instagram-login). |
 | `WEBHOOK_VERIFY_TOKEN` | Any random string. You paste the same value into Meta's webhook config. |
 
 `ENCRYPTION_KEY` must be exactly 64 hex characters or the app throws on boot.
@@ -114,80 +115,91 @@ Optional, for tuning the polling reconciler (defaults are fine to start):
 
 This is the slow part. The code works out of the box; getting Meta to send you comment events is where people lose an afternoon. Every step here exists because skipping it breaks something later. Have your Vercel domain from Step 3 ready, you will paste it in a few times.
 
+OpenSetter supports two Meta logins and picks one from the environment:
+
+- **Unified Login** ("Instagram API with Unified login"), for every new Meta app. Used as soon as `META_APP_ID` or `META_LOGIN_CONFIG_ID` is set. People sign in with Instagram or Facebook and need no Facebook Page. Steps 4 to 9 describe it.
+- **Instagram Login**, for older Meta apps that still have it. Used when neither is set. See [Older Meta apps](#older-meta-apps-instagram-login).
+
+A Meta app can use only one of the two. Accounts that are already connected keep working when you switch; only new logins use the new way.
+
+Everything you have to paste into the dashboard is also shown in OpenSetter itself: sign in as an operator (`OPENSETTER_OPERATOR_EMAILS`), open Settings, then **Meta app setup** under Instagram connection. It also names variables that are still missing.
+
 ### Step 4: Create the Meta app
 
 Go to [developers.facebook.com/apps](https://developers.facebook.com/apps) and create an app.
 
-- App type: Business.
+- Business portfolio: connect the app to yours. Unified Login needs one, and App Review needs it verified.
 - Contact email: one you actually check.
+- Use case: filter to All, then choose **Manage messaging & content on Instagram**. Do not add "Create & manage ads with Marketing API".
 
-When it asks you to add a use case, filter to All, then choose Manage messaging and content on Instagram. Do not pick "Create and manage ads with Marketing API", and do not pick "Authenticate with Facebook Login". OpenSetter uses Instagram Login. Picking the Facebook Login variant makes the OAuth flow fail later with a mismatched client error.
+### Step 5: Create the login configuration
 
-If you accidentally added the Marketing API use case, remove it. It has its own heavy review requirements and can block publishing.
+In the app, open Use cases, then Customize next to the Instagram use case, then **API setup with Unified login**.
 
-### Step 5: Collect the three secrets
+1. Create a new configuration. It has to be compatible with Instagram login, so start it from this page and not from the general Facebook Login for Business menu.
+2. Access token: **System user access token**. Expiry: either 60 days or never. OpenSetter renews 60-day tokens by itself.
+3. Permissions: keep exactly these and remove everything else. Meta's default also contains publishing and ads permissions, which OpenSetter does not use.
 
-There are two app secrets and two app IDs, which is confusing. Here is what maps to what.
+   ```
+   instagram_basic
+   instagram_manage_comments
+   instagram_manage_messages
+   instagram_manage_insights
+   ```
+
+4. Save, and copy the configuration ID.
+
+Then set the variables, on the web app and on the worker:
 
 | Environment variable | Where it lives |
 | --- | --- |
-| `INSTAGRAM_APP_ID` | Instagram, API setup with Instagram login. A number like `2036...` |
-| `INSTAGRAM_APP_SECRET` | Same page, click Show |
+| `META_APP_ID` | App settings, Basic, App ID |
 | `FACEBOOK_APP_SECRET` | App settings, Basic, App secret, click Show |
+| `META_LOGIN_CONFIG_ID` | The configuration ID from above |
 
-The Instagram app ID is not the same number as the Facebook App ID shown on the Basic settings page. Use the one under the Instagram product.
+Leave "Require App Secret" under App settings, Advanced switched off. OpenSetter does not send that proof, and every call would fail.
 
-OpenSetter verifies webhook signatures against both `FACEBOOK_APP_SECRET` and `INSTAGRAM_APP_SECRET`, so you do not have to guess which one Meta signs with. Set both.
+`pages_show_list`, `pages_manage_metadata` and `pages_messaging` are not needed according to Meta. If live messages do not arrive for an account although everything else is green, add them to the configuration and reconnect: OpenSetter then also subscribes the Facebook Page linked to the account.
 
-Moving to a different Meta app later? Put the new app's values in the three variables and the old app's two secrets in `META_APP_SECRETS_PREVIOUS` (comma-separated). Connected accounts keep working through the old app, new connections use the new one. Remove the old secrets once every account has been reconnected.
+Moving from another Meta app? Put the old app's secrets in `META_APP_SECRETS_PREVIOUS` (comma-separated). Connected accounts keep receiving events through the old app until they reconnect.
 
-### Step 6: Add your Instagram account as a tester, and accept the invite
+### Step 6: Register the redirect URL
 
-This is the step people miss, and it produces the error "Insufficient Developer Role" on the Instagram login screen. In development, only accounts that have a role on your app can connect. Even your own account has to be added and accept.
-
-There are two halves. Both are required.
-
-Half one, on the Meta side. In the app dashboard, open App roles, then Roles (in the newer console this is also reachable from the Instagram product under "Generate access tokens"). Find the section for Instagram testers, click add, and enter the exact Instagram username of the account you want to connect. Send the invite.
-
-Half two, on the Instagram side. This is the part that gets skipped. Open Instagram as that account (the phone app is easiest):
-
-1. Go to your profile, then the menu, then Settings and activity.
-2. Open Apps and websites (older versions: Website permissions, then Apps and websites).
-3. Open Tester invites.
-4. Accept the invite from your app.
-
-Until you accept here, the account is not really a tester and the login will keep failing. If you do not see the invite, double-check you sent it to the exact username and that the account is a Business or Creator account.
-
-### Step 7: Register the OAuth redirect
-
-In the Instagram product, open Set up Instagram business login, then Business login settings. In the OAuth redirect URIs field, add exactly, using your Vercel domain:
+On the same page, under the login settings, add the redirect URL exactly, using your domain:
 
 ```
 https://your-app.vercel.app/api/instagram/callback
 ```
 
-No trailing slash. If this is missing or wrong, connecting an account fails with a redirect_uri mismatch. You can register more than one, which is useful if you change domains later; keep the old and new both listed.
+No trailing slash. OpenSetter builds it from `NEXTAUTH_URL`, so both have to use the same domain. You can register more than one, which is useful when you change domains later.
 
-You do not need the "Embed URL" that Meta shows here. OpenSetter builds its own login URL. Users connect by opening your app, going to Settings, and clicking Connect Instagram.
+### Step 7: Configure the webhook
 
-### Step 8: Configure the webhook
-
-Still in the Instagram product, find the Configure webhooks step.
+On the same page, find Configure webhooks.
 
 - Callback URL: `https://your-app.vercel.app/api/webhook`
 - Verify token: the value of `WEBHOOK_VERIFY_TOKEN` from your environment
-- Click Verify and save. It should succeed immediately, because the app answers Meta's verification challenge. If the button is greyed out, click into the verify-token field and paste the token again; editing the callback URL often clears it.
-- Subscribe to the `comments` field.
+- Click Verify and save. It should succeed immediately. If the button is greyed out, paste the token again.
+- Subscribe to `comments`, `messages`, `messaging_postbacks` and `messaging_seen`. For the AI setter also switch on `message_echoes` if the list offers it.
 
-To test delivery without a real comment, click Test next to `comments`, then click Send to My Server. This is a two-step control. Clicking Test only previews the sample payload; the second button is what actually POSTs it to your endpoint. After sending, a row should appear in your `WebhookEvent` table.
+The Test button next to a field only previews the sample. Send to My Server posts it to your endpoint, and a row appears in the `WebhookEvent` table. The connection check does not count these samples.
 
-If your primary domain ever changes, update this callback URL to the new domain. A non-primary domain will 307-redirect the POST, and Meta does not reliably follow redirects, so webhooks silently stop.
+If your primary domain changes, update this URL. A non-primary domain answers with a redirect, which Meta does not follow reliably, so events silently stop.
+
+### Step 8: Add testers, until App Review is done
+
+In development, only accounts with a role on your app can connect, including your own.
+
+1. In the dashboard open App roles, then Roles, and add the exact Instagram username as an **Instagram tester**.
+2. As that account, open Instagram, Settings and activity, Apps and websites, Tester invites, and accept.
+
+Until the invite is accepted, the login ends with "Meta did not allow this account". Meta's generated test users do not work with Unified Login.
 
 ### Step 9: Publish the app
 
-Real comment webhooks are only delivered when the app is in Live state. In Development mode, only the console Test button delivers events. This is the single most common reason for "I set everything up and nothing happens."
+Real comments are only delivered when the app is Live. In development only the console's own test arrives. This is the most common reason for "I set everything up and nothing happens."
 
-Go to the Publish item in the left sidebar. Set the privacy policy, terms of service, and data deletion URLs first, or it will not let you publish. OpenSetter ships these pages, on your Vercel domain:
+Set the privacy policy, terms and data deletion URLs under App settings, Basic, then publish. OpenSetter ships these pages:
 
 ```
 https://your-app.vercel.app/privacy
@@ -195,18 +207,38 @@ https://your-app.vercel.app/data-deletion
 https://your-app.vercel.app/terms
 ```
 
-Then publish. Depending on your access level, Meta may let you go live for your own tester accounts immediately, or it may require App Review first (see the last section).
+Meta also requires Advanced Access for the `comments` events of accounts without a role on your app. That is what [App Review](meta-app-review.md) is for.
+
+### Older Meta apps: Instagram Login
+
+If your app has "API setup with Instagram login" and works, leave `META_APP_ID` and `META_LOGIN_CONFIG_ID` empty and nothing changes.
+
+| Environment variable | Where it lives |
+| --- | --- |
+| `INSTAGRAM_APP_ID` | Instagram, API setup with Instagram login. Not the App ID from the Basic page |
+| `INSTAGRAM_APP_SECRET` | Same page, click Show |
+| `FACEBOOK_APP_SECRET` | App settings, Basic, App secret |
+
+The redirect URL goes to Set up Instagram business login, Business login settings, OAuth redirect URIs. Webhook, testers and publishing are the same as above. Signatures are checked against both secrets, so set both.
+
+### Is it really working?
+
+Settings, Instagram connection shows each point in plain words. The label says **Working** only after a live comment and a live message have arrived since the last connect. Meta's subscription list can say yes while nothing is delivered, so OpenSetter does not rely on it.
+
+Accounts connected before this check existed show "Test open" until their next live comment and message. They keep working meanwhile.
+
+The daily cron `/api/cron/refresh-tokens` renews access ten days before it ends. If that fails, a warning appears on every page for that account's team, and the operator gets an [alert](operations.md). Tokens you created by hand in the Business Manager cannot be renewed: choose "never" as their expiry.
 
 ### The account ID trap (informational)
 
 You do not have to do anything here; OpenSetter handles it. It is worth understanding because it is invisible when it goes wrong.
 
-Meta's `/me` returns two IDs. The `id` field is app-scoped. The `user_id` field is the Instagram professional account ID. Webhooks put `user_id` in `entry.id`, and the messaging API keys off `user_id` too. OpenSetter stores `user_id`, so a fresh connection matches correctly. If you upgraded from a very old build and an account was stored with the wrong ID, disconnect and reconnect it once.
+With Instagram Login, Meta's `/me` returns two IDs. The `id` field is app-scoped. The `user_id` field is the Instagram professional account ID. Webhooks put `user_id` in `entry.id`, and the messaging API keys off `user_id` too. OpenSetter stores `user_id`, so a fresh connection matches correctly. Unified Login only has the one ID.
 
 ## Test it end to end
 
-1. Make sure the account is a tester and has accepted the invite (Step 6), and the app is published (Step 9).
-2. Connect it in the app: Settings, Connect Instagram. You should reach Instagram's consent screen, not the "Insufficient Developer Role" error.
+1. Make sure the account is a tester and has accepted the invite (Step 8), and the app is published (Step 9).
+2. Connect it: Settings, Connect Instagram. Then do the live test shown there. The client version of these steps is [connect-instagram.md](connect-instagram.md).
 3. Create a campaign on one of your posts with a keyword like `TEST`.
 4. From a different Instagram account, comment `TEST` on that post. It must be a different account, because OpenSetter ignores your own comments on purpose.
 5. Watch for the DM. If nothing arrives, check the DM Logs page and `/api/health`.
@@ -275,7 +307,7 @@ action only I can do:
 
 3. Environment. Generate NEXTAUTH_SECRET, CRON_SECRET, ENCRYPTION_KEY, and
    WEBHOOK_VERIFY_TOKEN for me. Ask me for my Resend API key and a verified
-   sender address, and for the three Meta secrets once I create the app. Make
+   sender address, and for the three Meta values once I create the app. Make
    sure ENCRYPTION_KEY is identical on the web app and the worker.
 
 4. Deploy both processes and confirm /api/health returns ok with the worker
@@ -310,7 +342,7 @@ Everything above is enough to run OpenSetter for your own accounts, or a handful
 For a stranger to connect their own Instagram to your hosted instance, Meta requires App Review granting Advanced Access on the messaging and comments permissions. That means:
 
 - A screencast of the full flow working, recorded on real accounts in one take.
-- A written justification for each permission. Drafts are in [../META_APP_REVIEW.md](../META_APP_REVIEW.md).
+- A written justification for each permission. Texts, screencast scripts and reviewer instructions are in [meta-app-review.md](meta-app-review.md).
 - Business verification, which asks for a document proving a legal business entity: a business registration or license, articles of incorporation, a business tax document, or a business bank statement.
 
 Meta scrutinizes automated-DM apps and often rejects the first submission, so budget for a resubmit. If you do not have a registered business, most self-hosters skip this entirely by running their own instance for their own account, which never needs review.

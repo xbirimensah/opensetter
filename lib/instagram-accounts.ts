@@ -6,7 +6,8 @@ import { prisma } from "@/lib/db/client";
  * ManyChat style: reconnecting that same account is fine (fresh token),
  * a different one needs its own OpenSetter account. Workspaces that
  * already hold several (from before this rule) keep working; they just
- * cannot add more.
+ * cannot add more. A disconnected account still counts: its flows and chats
+ * are kept for it until someone deletes them in Settings.
  */
 export async function canConnectInstagramAccount({
   workspaceId,
@@ -22,7 +23,7 @@ export async function canConnectInstagramAccount({
 
   if (existingAccount && existingAccount.workspaceId !== workspaceId) {
     return {
-      allowed: false,
+      allowed: false as const,
       reason: "already_connected" as const,
     };
   }
@@ -31,14 +32,14 @@ export async function canConnectInstagramAccount({
     const connectedCount = await prisma.instagramAccount.count({ where: { workspaceId } });
     if (connectedCount > 0) {
       return {
-        allowed: false,
+        allowed: false as const,
         reason: "one_per_account" as const,
       };
     }
   }
 
   return {
-    allowed: true,
+    allowed: true as const,
     reason: null,
   };
 }

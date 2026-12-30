@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
       take: filter.status === "needs_reply" ? NEEDS_REPLY_SCAN : LIST_LIMIT,
     });
 
-    if (latest.length === 0 && !filtered) {
+    if (latest.length === 0 && !filtered && account.accessToken) {
       return await liveFallback(account);
     }
 

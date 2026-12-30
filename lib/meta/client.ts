@@ -30,7 +30,7 @@ const META_TIMEOUT_MS = 30_000;
 /** Paging "next" links come from responses: only follow them to Meta's API hosts. */
 const META_API_HOSTS = new Set(["graph.instagram.com", "graph.facebook.com", "api.instagram.com"]);
 
-function metaFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+export function metaFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
   const url = new URL(input.toString());
   if (url.protocol !== "https:" || !META_API_HOSTS.has(url.hostname)) {
     return Promise.reject(new Error(`Refusing to call a non-Meta host: ${url.hostname}`));
@@ -38,7 +38,7 @@ function metaFetch(input: string | URL, init: RequestInit = {}): Promise<Respons
   return fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(META_TIMEOUT_MS) });
 }
 
-function facebookGraphBase() {
+export function facebookGraphBase() {
   return `https://graph.facebook.com/${getMetaGraphApiVersion()}`;
 }
 
@@ -142,7 +142,7 @@ interface TokenResponse {
   expires_in?: number;
 }
 
-async function handleResponse<T>(response: Response): Promise<T> {
+export async function handleResponse<T>(response: Response): Promise<T> {
   const data = await response.json();
 
   if (!response.ok || (data as GraphApiError).error) {
@@ -865,33 +865,66 @@ export async function refreshLongLivedToken(
   };
 }
 
+// Note: message_echoes (needed by the AI setter to mirror outbound messages
+// and detect human takeovers) is NOT valid here; it can only be enabled
+// app-wide in the dashboard's webhook settings.
+const CORE_WEBHOOK_FIELDS = ["comments", "messages", "messaging_postbacks", "messaging_seen"];
+/** Names from Meta's Unified Login field list. Useful, not essential. */
+const EXTRA_WEBHOOK_FIELDS = ["message_reactions", "messaging_referral"];
+
+async function subscribeFields(instagramAccountId: string, accessToken: string, fields: string[]) {
+  const response = await metaFetch(`${graphBase(accessToken)}/${instagramAccountId}/subscribed_apps`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ subscribed_fields: fields }),
+  });
+  return handleResponse<{ success: boolean }>(response);
+}
+
 export async function subscribeInstagramAccountToWebhooks(
   instagramAccountId: string,
   accessToken: string
 ): Promise<{ success: boolean }> {
-  const response = await metaFetch(
-    `${graphBase(accessToken)}/${instagramAccountId}/subscribed_apps`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        // Note: message_echoes (needed by the AI setter to mirror outbound
-        // messages and detect human takeovers) is NOT valid here; it can
-        // only be enabled app-wide in the dashboard's webhook settings.
-        subscribed_fields: [
-          "comments",
-          "messages",
-          "messaging_postbacks",
-          "messaging_seen",
-        ],
-      }),
+  if (isUnifiedLoginToken(accessToken)) {
+    try {
+      return await subscribeFields(instagramAccountId, accessToken, [...CORE_WEBHOOK_FIELDS, ...EXTRA_WEBHOOK_FIELDS]);
+    } catch (error) {
+      // One field Meta does not accept rejects the whole call: retry with the essentials.
+      if (!(error instanceof PermissionError)) throw error;
     }
-  );
+  }
+  return subscribeFields(instagramAccountId, accessToken, CORE_WEBHOOK_FIELDS);
+}
 
-  return handleResponse(response);
+/** Fields this token's app is subscribed to, or null when Meta does not say. */
+export async function getSubscribedWebhookFields(
+  instagramAccountId: string,
+  accessToken: string
+): Promise<string[] | null> {
+  try {
+    const response = await metaFetch(`${graphBase(accessToken)}/${instagramAccountId}/subscribed_apps`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const body = await handleResponse<{ data?: Array<{ subscribed_fields?: unknown }> }>(response);
+    if (!Array.isArray(body.data)) return null;
+    return body.data.flatMap((app) =>
+      Array.isArray(app.subscribed_fields) ? app.subscribed_fields.filter((f): f is string => typeof f === "string") : []
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function unsubscribeInstagramAccountFromWebhooks(
+  instagramAccountId: string,
+  accessToken: string
+): Promise<void> {
+  const response = await metaFetch(`${graphBase(accessToken)}/${instagramAccountId}/subscribed_apps`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8_000),
+  });
+  await handleResponse(response);
 }
 
 export async function debugToken(inputToken: string, accessToken: string) {

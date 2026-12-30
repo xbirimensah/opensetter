@@ -1,174 +1,84 @@
 import { NextRequest, NextResponse } from "next/server";
-import { audit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
+import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
 import { prisma } from "@/lib/db/client";
 import { getBaseUrl } from "@/lib/env";
-import { canConnectInstagramAccount } from "@/lib/instagram-accounts";
-import {
-  getAccountIdentity,
-  getLongLivedToken,
-  MetaApiError,
-  subscribeInstagramAccountToWebhooks,
-} from "@/lib/meta/client";
-import {
-  encryptToken,
-  exchangeCodeForToken,
-  verifyOAuthState,
-} from "@/lib/meta/oauth";
+import { completeLogin, LoginStepError, type LoginOutcome } from "@/lib/instagram/complete-login";
+import { LOGIN_COOKIE, loginCookieOptions, verifyLoginState } from "@/lib/instagram/login-state";
+import { MetaApiError } from "@/lib/meta/client";
 import { canManageWorkspace } from "@/lib/workspace-access";
-import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
+
+/** Back to Settings, where the result is explained. The login cookie is used up. */
+function toSettings(status: string, extra: Record<string, string> = {}) {
+  const url = new URL("/settings", getBaseUrl());
+  url.search = new URLSearchParams({ instagram: status, ...extra }).toString();
+  const response = NextResponse.redirect(url);
+  response.cookies.set(LOGIN_COOKIE, "", loginCookieOptions(0));
+  return response;
+}
+
+function toOutcome(outcome: LoginOutcome) {
+  if (outcome.status === "missing_permissions") {
+    return toSettings("missing_permissions", { missing: outcome.missing.join(",") });
+  }
+  if (outcome.status === "choose") return toSettings("choose", { login: outcome.pendingId });
+  return toSettings(outcome.status);
+}
+
+/** The only diagnostic a self-hoster gets, so it is stored, not just logged. */
+async function recordFailure(workspaceId: string, error: unknown): Promise<string> {
+  const step = error instanceof LoginStepError ? error.step : "unknown";
+  const cause = error instanceof LoginStepError ? error.cause : error;
+  const reason = error instanceof Error ? error.message : "Unknown error";
+  console.error(`[Instagram callback] Failed at ${step}: ${reason}`);
+  await prisma.operationalEvent
+    .create({
+      data: {
+        source: "SYSTEM",
+        level: "ERROR",
+        workspaceId,
+        message: `Instagram connection failed at ${step}: ${reason}`.slice(0, 500),
+        payload: {
+          step,
+          metaCode: cause instanceof MetaApiError ? cause.code : null,
+          fbTraceId: cause instanceof MetaApiError ? cause.fbTraceId ?? null : null,
+        },
+      },
+    })
+    .catch(() => {});
+  // Meta accepted the login but refuses API access for this account: in
+  // practice it has no role on an app that has not passed App Review.
+  const isRejected = cause instanceof MetaApiError && cause.code === 100 && step !== "code_exchange";
+  return isRejected ? "meta_rejected" : "failed";
+}
 
 export async function GET(request: NextRequest) {
-  const code = request.nextUrl.searchParams.get("code");
-  const error = request.nextUrl.searchParams.get("error");
-  const state = verifyOAuthState(request.nextUrl.searchParams.get("state"));
-  const baseUrl = getBaseUrl();
+  const params = request.nextUrl.searchParams;
+  const state = verifyLoginState(params.get("state"), request.cookies.get(LOGIN_COOKIE)?.value);
+  const code = params.get("code");
 
-  if (error) {
-    return NextResponse.redirect(`${baseUrl}/settings?instagram=denied`);
-  }
-
-  if (!code || !state) {
-    return NextResponse.redirect(`${baseUrl}/settings?instagram=invalid`);
-  }
+  if (params.get("error")) return toSettings("denied");
+  if (!state) return toSettings("invalid");
+  // Meta documents no error for leaving the Unified Login window early, only
+  // that the person comes back. A valid login without a code is that case.
+  if (!code) return toSettings("denied");
 
   const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.redirect(`${baseUrl}/login`);
-  }
+  if (!session?.user?.id) return NextResponse.redirect(new URL("/login", getBaseUrl()));
+  if (session.user.id !== state.userId) return toSettings("invalid");
 
-  const membership = await prisma.workspaceMember.findFirst({
-    where: {
-      workspaceId: state.workspaceId,
-      userId: session.user.id,
-    },
-  });
+  const owner = { workspaceId: state.workspaceId, userId: state.userId };
+  const membership = await prisma.workspaceMember.findFirst({ where: owner });
+  if (!membership || !canManageWorkspace(membership.role)) return toSettings("forbidden");
 
-  if (!membership || !canManageWorkspace(membership.role)) {
-    return NextResponse.redirect(`${baseUrl}/settings?instagram=forbidden`);
-  }
-
-  // Which call failed, so a rejection can be explained instead of guessed.
-  let step = "code_exchange";
+  let response: NextResponse;
   try {
-    const redirectUri = `${baseUrl}/api/instagram/callback`;
-    const { accessToken: shortLivedToken } = await exchangeCodeForToken(
-      code,
-      redirectUri
-    );
-    step = "long_lived_token";
-    const { accessToken: longLivedToken, expiresIn } =
-      await getLongLivedToken(shortLivedToken);
-    step = "account_identity";
-    const userInfo = await getAccountIdentity(longLivedToken);
-    step = "save";
-    // Webhooks and the messaging API key off the professional account ID
-    // (user_id), not the app-scoped `id`. Store user_id so comment webhooks
-    // can be matched back to this account. Fall back to id if user_id is
-    // ever absent.
-    const instagramId = userInfo.user_id ?? userInfo.id;
-    const connection = await canConnectInstagramAccount({
-      workspaceId: state.workspaceId,
-      instagramId,
-    });
-
-    if (!connection.allowed) {
-      return NextResponse.redirect(
-        `${baseUrl}/settings?instagram=${connection.reason}`
-      );
-    }
-    // An account (workspace) is named after its Instagram account, so the
-    // switcher reads like ManyChat's: rename on the first connect only.
-    const isFirstConnect =
-      (await prisma.instagramAccount.count({ where: { workspaceId: state.workspaceId } })) === 0;
-
-    const encryptedToken = encryptToken(longLivedToken);
-    const tokenExpiresAt = new Date(Date.now() + expiresIn * 1000);
-
-    let webhookSubscribed = false;
-    try {
-      const subscription = await subscribeInstagramAccountToWebhooks(
-        instagramId,
-        longLivedToken
-      );
-      webhookSubscribed = Boolean(subscription.success);
-    } catch (subscriptionError) {
-      console.warn(
-        "[Instagram Callback] Webhook subscription failed:",
-        subscriptionError
-      );
-    }
-
-    await prisma.instagramAccount.upsert({
-      where: { instagramId },
-      create: {
-        workspaceId: state.workspaceId,
-        instagramId,
-        username: userInfo.username,
-        name: userInfo.name,
-        accessToken: encryptedToken,
-        tokenExpiresAt,
-        webhookSubscribed,
-      },
-      update: {
-        workspaceId: state.workspaceId,
-        username: userInfo.username,
-        name: userInfo.name,
-        accessToken: encryptedToken,
-        tokenExpiresAt,
-        webhookSubscribed,
-      },
-    });
-
-    if (isFirstConnect && userInfo.username) {
-      await prisma.workspace.update({
-        where: { id: state.workspaceId },
-        data: { name: `@${userInfo.username}` },
-      });
-    }
-
-    await audit({
-      action: "instagram.connected",
-      workspaceId: state.workspaceId,
-      actorUserId: session.user.id,
-      detail: { username: userInfo.username },
-    });
-    // Land in the account that was just connected (membership checked above),
-    // even if another one was picked in a second tab meanwhile.
-    const response = NextResponse.redirect(`${baseUrl}/dashboard?connected=true`);
-    setActiveWorkspaceCookie(response, state.workspaceId);
-    return response;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    const metaCode = err instanceof MetaApiError ? err.code : undefined;
-    const fbTraceId = err instanceof MetaApiError ? err.fbTraceId : undefined;
-    console.error(`[Instagram Callback] Error at ${step}:`, err);
-    // The message is the only diagnostic a self-hoster gets for a failed
-    // connect, so persist it alongside the other operational events rather
-    // than leaving it in server logs they may not be able to reach.
-    await prisma.operationalEvent
-      .create({
-        data: {
-          source: "SYSTEM",
-          level: "ERROR",
-          workspaceId: state.workspaceId,
-          message: "Instagram connection failed",
-          payload: { reason: message, step, metaCode, fbTraceId },
-        },
-      })
-      .catch(() => {});
-
-    // Code 100 after Instagram already returned a code: Meta accepted the
-    // login but refuses API access for this account, which in practice
-    // means it has no role on the app (or is not a professional account).
-    if (metaCode === 100 && step !== "code_exchange") {
-      return NextResponse.redirect(`${baseUrl}/settings?instagram=meta_rejected`);
-    }
-
-    return NextResponse.redirect(
-      `${baseUrl}/settings?instagram=failed&reason=${encodeURIComponent(
-        message.slice(0, 200)
-      )}`
-    );
+    response = toOutcome(await completeLogin(owner, code));
+  } catch (error) {
+    response = toSettings(await recordFailure(owner.workspaceId, error));
   }
+  // Land in the account the login was started for (membership checked above),
+  // even if another one was picked in a second tab meanwhile.
+  setActiveWorkspaceCookie(response, owner.workspaceId);
+  return response;
 }

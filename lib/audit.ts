@@ -22,6 +22,7 @@ export type AuditAction =
   | "workspace.invitation_revoked"
   | "instagram.connected"
   | "instagram.disconnected"
+  | "instagram.deleted"
   | "ai.provider_key_saved"
   | "ai.provider_key_removed"
   | "ai.setter_mode_changed"

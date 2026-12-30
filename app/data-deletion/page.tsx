@@ -15,14 +15,23 @@ export default function DataDeletionPage() {
     <LegalShell
       title="Data Deletion"
       description="Use this page for Meta App Review and customer requests about removing OpenSetter account, workspace, Instagram, and campaign data."
-      updatedAt="May 24, 2026"
+      updatedAt="December 30, 2026"
     >
       <section>
         <h2 className="text-xl font-bold text-white">Disconnect Instagram</h2>
         <p className="mt-3">
-          Sign in, open Settings, and select Disconnect. This removes the stored
-          Instagram connection token and stops campaigns from sending private
-          replies for that workspace.
+          Sign in, open Settings, and select Disconnect. This erases the stored
+          Instagram access token and stops all automatic replies. Flows, chats
+          and contacts stay, so the account can be reconnected later.
+        </p>
+      </section>
+
+      <section>
+        <h2 className="text-xl font-bold text-white">Delete Instagram Data</h2>
+        <p className="mt-3">
+          In the same place, open &quot;Delete all data of this account&quot; and type the
+          Instagram username. This permanently deletes the flows, chats,
+          contacts, settings, statistics and received events stored for that Instagram account.
         </p>
       </section>
 

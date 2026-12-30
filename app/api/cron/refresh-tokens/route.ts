@@ -2,10 +2,24 @@ import { NextRequest, NextResponse } from "next/server";
 import { rejectUnauthorizedCron } from "@/lib/cron-auth";
 import { prisma } from "@/lib/db/client";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
-import { refreshLongLivedToken } from "@/lib/meta/client";
+import { isUnifiedLoginToken, refreshLongLivedToken } from "@/lib/meta/client";
+import { refreshSystemUserToken } from "@/lib/meta/unified-login";
+import { deleteExpiredPendingLogins } from "@/lib/instagram/pending-login";
 import { sendOpsAlert } from "@/lib/ops/alerts";
 
 const DAYS_BEFORE_EXPIRY = 10;
+
+/**
+ * Only the app that issued a system user token can renew it. Tokens made by
+ * hand or by another Meta app keep failing here with a clear message.
+ */
+async function renewToken(token: string, metaAppId: string | null): Promise<{ accessToken: string; expiresAt: Date | null }> {
+  if (isUnifiedLoginToken(token) && metaAppId && metaAppId === process.env.META_APP_ID) {
+    return refreshSystemUserToken(token);
+  }
+  const { accessToken, expiresIn } = await refreshLongLivedToken(token);
+  return { accessToken, expiresAt: new Date(Date.now() + expiresIn * 1000) };
+}
 
 export async function GET(request: NextRequest) {
   const rejected = rejectUnauthorizedCron(request);
@@ -15,6 +29,8 @@ export async function GET(request: NextRequest) {
   cutoffDate.setDate(cutoffDate.getDate() + DAYS_BEFORE_EXPIRY);
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  await deleteExpiredPendingLogins();
 
   const usageReset = await prisma.workspace.updateMany({
     where: { usagePeriodStart: { lt: monthStart } },
@@ -37,6 +53,7 @@ export async function GET(request: NextRequest) {
       workspaceId: true,
       username: true,
       accessToken: true,
+      metaAppId: true,
     },
   });
 
@@ -50,16 +67,15 @@ export async function GET(request: NextRequest) {
   for (const account of accountsToRefresh) {
     try {
       const currentToken = decryptToken(account.accessToken);
-      const { accessToken: newToken, expiresIn } =
-        await refreshLongLivedToken(currentToken);
-      const encryptedToken = encryptToken(newToken);
-      const newExpiry = new Date(Date.now() + expiresIn * 1000);
+      const renewed = await renewToken(currentToken, account.metaAppId);
 
-      await prisma.instagramAccount.update({
-        where: { id: account.id },
+      // Only if nobody reconnected or disconnected the account meanwhile.
+      await prisma.instagramAccount.updateMany({
+        where: { id: account.id, accessToken: account.accessToken },
         data: {
-          accessToken: encryptedToken,
-          tokenExpiresAt: newExpiry,
+          accessToken: encryptToken(renewed.accessToken),
+          tokenExpiresAt: renewed.expiresAt,
+          tokenRefreshFailedAt: null,
         },
       });
 
@@ -70,6 +86,11 @@ export async function GET(request: NextRequest) {
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown error";
+      // Shown to the account's team on every page until it is solved.
+      await prisma.instagramAccount.updateMany({
+        where: { id: account.id, accessToken: account.accessToken },
+        data: { tokenRefreshFailedAt: new Date() },
+      });
       await prisma.operationalEvent.create({
         data: {
           workspaceId: account.workspaceId,

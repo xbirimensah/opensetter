@@ -130,6 +130,9 @@ export function registerAccountTools(server: McpServer, caller: McpCaller): void
         where: { id: picked.id, workspaceId },
         select: { accessToken: true },
       });
+      if (!accessToken) {
+        throw new McpToolError("This Instagram account is disconnected. The user reconnects it in OpenSetter under Settings.");
+      }
       try {
         const posts = await getUserMedia(decryptToken(accessToken), limit, picked.instagramId);
         return {

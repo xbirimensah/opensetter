@@ -42,9 +42,12 @@ EMAIL_FROM="OpenSetter <onboarding@resend.dev>"
 
 # Meta / Instagram - see docs/setup.md
 META_GRAPH_API_VERSION=v25.0
+META_APP_ID=
+META_LOGIN_CONFIG_ID=
+FACEBOOK_APP_SECRET=
+# Older Meta apps with Instagram Login use these two instead
 INSTAGRAM_APP_ID=
 INSTAGRAM_APP_SECRET=
-FACEBOOK_APP_SECRET=
 WEBHOOK_VERIFY_TOKEN=$(rand 16)
 
 # AI setter - see docs/ai-setter.md

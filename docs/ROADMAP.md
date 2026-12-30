@@ -49,8 +49,8 @@ A delay never reopens the messaging window, so the run expires
   `docs/DECISIONS.md` #4). An S3 or R2 option is needed to run more than
   one web server.
 - **Meta App Review (L, process):** needed only to connect accounts that
-  are not app testers. `META_APP_REVIEW.md` covers the comment-reply
-  permissions only, and review requires business verification.
+  are not app testers. Texts, screencasts and reviewer steps are in
+  `docs/meta-app-review.md`; review requires business verification.
 
 ## Not possible
 
