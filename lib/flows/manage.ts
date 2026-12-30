@@ -329,7 +329,7 @@ export interface FlowUpdateGuard {
   onlyIdle?: boolean;
 }
 
-async function assertFlowGuard(tx: Prisma.TransactionClient, flowId: string, guard: FlowUpdateGuard): Promise<void> {
+async function assertFlowGuard(tx: Pick<Prisma.TransactionClient, "flow" | "flowRun">, flowId: string, guard: FlowUpdateGuard): Promise<void> {
   if (!guard.expectedUpdatedAt && !guard.onlyIdle) return;
   const row = await tx.flow.findUniqueOrThrow({ where: { id: flowId }, select: { status: true, updatedAt: true } });
   if (guard.onlyIdle) {
@@ -363,6 +363,9 @@ export async function updateFlow(
     include: FLOW_INCLUDE,
   });
   if (!existing) throw new FlowServiceError(404, "Flow not found");
+  // Checked again below on the locked row; here so a refusal comes before
+  // a list of problems the caller may not fix anyway.
+  await assertFlowGuard(prisma, existing.id, guard);
   const existingRows = existing.automations as CommentAutomationRow[];
 
   const data: Prisma.FlowUpdateInput = {};
@@ -450,7 +453,8 @@ export async function updateFlow(
       // comment rows are still the ones this save was planned against, so two
       // concurrent saves can't both create the same trigger.
       await tx.$queryRaw`SELECT 1 FROM "Flow" WHERE "id" = ${existing.id} FOR UPDATE`;
-      await assertFlowGuard(tx, existing.id, guard);
+      // Going live: what was validated above has to be what is stored now.
+      await assertFlowGuard(tx, existing.id, input.status === "ACTIVE" ? { expectedUpdatedAt: existing.updatedAt.toISOString(), ...guard } : guard);
       const current = await tx.automation.findMany({
         where: { flowId: existing.id },
         select: { id: true },

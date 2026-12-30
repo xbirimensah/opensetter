@@ -6,6 +6,7 @@ import AccountNameSettings from "@/components/account-name-settings";
 import TeamSettings from "@/components/team-settings";
 import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
 import PasswordSettings from "@/components/password-settings";
+import ClaudeSettings from "@/components/claude-settings";
 import IntegrationsSettings from "@/components/integrations-settings";
 
 interface SettingsData {
@@ -200,6 +201,8 @@ export default function SettingsPage() {
       <PasswordSettings />
 
       <TeamSettings accountName={accountName} />
+
+      {canManageMembers && <ClaudeSettings />}
 
       {canManageMembers && <IntegrationsSettings />}
 

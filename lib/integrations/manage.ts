@@ -57,7 +57,11 @@ export const updateEndpointSchema = z
   .strictObject({ url: urlSchema.optional(), events: eventsSchema.optional(), isActive: z.boolean().optional() })
   .refine((value) => Object.values(value).some((v) => v !== undefined), "Nothing to update");
 
-export const createApiKeySchema = z.strictObject({ name: z.string().trim().min(1, "Name the key").max(60) });
+export const createApiKeySchema = z.strictObject({
+  name: z.string().trim().min(1, "Name the key").max(60),
+  /** Lets the key activate, pause and start flows through /mcp. Off unless asked for. */
+  mcpLiveActions: z.boolean().default(false),
+});
 
 export interface EndpointView {
   id: string;
@@ -107,17 +111,26 @@ export interface ApiKeyView {
   id: string;
   name: string;
   prefix: string;
+  mcpLiveActions: boolean;
   lastUsedAt: string | null;
   createdAt: string;
 }
 
-export const API_KEY_VIEW_SELECT = { id: true, name: true, prefix: true, lastUsedAt: true, createdAt: true } as const;
+export const API_KEY_VIEW_SELECT = { id: true, name: true, prefix: true, mcpLiveActions: true, lastUsedAt: true, createdAt: true } as const;
 
-export function toApiKeyView(row: { id: string; name: string; prefix: string; lastUsedAt: Date | null; createdAt: Date }): ApiKeyView {
+export function toApiKeyView(row: {
+  id: string;
+  name: string;
+  prefix: string;
+  mcpLiveActions: boolean;
+  lastUsedAt: Date | null;
+  createdAt: Date;
+}): ApiKeyView {
   return {
     id: row.id,
     name: row.name,
     prefix: row.prefix,
+    mcpLiveActions: row.mcpLiveActions,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

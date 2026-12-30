@@ -3,6 +3,7 @@ import { audit } from "@/lib/audit";
 import { sendInviteEmail } from "@/lib/workspace-invite-email";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
+import { endConnectionsOf } from "@/lib/oauth/tokens";
 import {
   buildInvitationUrl,
   generateInvitationToken,
@@ -233,6 +234,7 @@ export async function PATCH(request: NextRequest) {
     where: { id: member.id },
     data: { role: parsed.data.role },
   });
+  if (!canManageWorkspace(parsed.data.role)) await endConnectionsOf(context.workspaceId, member.userId);
   await audit({
     action: "workspace.member_role_changed",
     workspaceId: context.workspaceId,
@@ -287,6 +289,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     await prisma.workspaceMember.delete({ where: { id: member.id } });
+    await endConnectionsOf(context.workspaceId, member.userId);
     await audit({
       action: "workspace.member_removed",
       workspaceId: context.workspaceId,

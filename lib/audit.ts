@@ -29,7 +29,13 @@ export type AuditAction =
   | "webhooks.endpoint_saved"
   | "webhooks.endpoint_removed"
   | "api_keys.created"
-  | "api_keys.revoked";
+  | "api_keys.revoked"
+  | "mcp.connected"
+  | "mcp.connection_revoked"
+  | "mcp.live_flow_changed"
+  | "mcp.flow_activated"
+  | "mcp.flow_paused"
+  | "mcp.flow_started";
 
 export async function audit(event: {
   action: AuditAction;

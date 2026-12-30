@@ -176,7 +176,7 @@ describe("API keys", () => {
     expect(limited.ok ? 200 : limited.response.status).toBe(429);
 
     const ok = await authenticateApiRequest(new Request("http://x", { headers: { authorization: `Bearer ${KEY}` } }));
-    expect(ok).toEqual({ ok: true, caller: { workspaceId: "ws1", keyId: "k1" } });
+    expect(ok).toEqual({ ok: true, caller: { workspaceId: "ws1", keyId: "k1", mcpLiveActions: false } });
     expect(mocks.prisma.apiKey.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ where: { keyHash: hashApiKey(KEY) } }));
   });
 });

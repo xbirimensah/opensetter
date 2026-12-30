@@ -90,6 +90,7 @@ export default function IntegrationsSettings() {
   const [url, setUrl] = useState("");
   const [events, setEvents] = useState<WebhookEventType[]>(["contact.email_captured"]);
   const [keyName, setKeyName] = useState("");
+  const [keyLive, setKeyLive] = useState(false);
   const [reveal, setReveal] = useState<Reveal>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,15 +173,16 @@ export default function IntegrationsSettings() {
     void run("add-key", async () => {
       const result = await call<{ key: ApiKeyView; secret: string }>("/api/integrations/api-keys", {
         method: "POST",
-        body: JSON.stringify({ name: keyName }),
+        body: JSON.stringify({ name: keyName, mcpLiveActions: keyLive }),
       });
       if (!result.ok) return setError(result.error);
       setKeys((list) => [...list, result.data.key]);
       setKeyName("");
+      setKeyLive(false);
       setReveal({
         label: `API key "${result.data.key.name}"`,
         value: result.data.secret,
-        hint: "Shown once. Send it as Authorization: Bearer <key> to /api/v1.",
+        hint: "Shown once. Send it as Authorization: Bearer <key> to /api/v1 or /mcp.",
       });
     });
   };
@@ -291,7 +293,8 @@ export default function IntegrationsSettings() {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-foreground">{key.name}</p>
               <p className="truncate text-caption text-muted">
-                {key.prefix}… · last used {formatWhen(key.lastUsedAt)}
+                {key.prefix}…, last used {formatWhen(key.lastUsedAt)}
+                {key.mcpLiveActions ? ", live actions through Claude" : ""}
               </p>
             </div>
             <button
@@ -304,7 +307,8 @@ export default function IntegrationsSettings() {
             </button>
           </div>
         ))}
-        <form onSubmit={addKey} className="flex gap-2 px-4 py-3.5 sm:px-5">
+        <form onSubmit={addKey} className="space-y-2.5 px-4 py-3.5 sm:px-5">
+          <div className="flex gap-2">
           <label className="min-w-0 flex-1">
             <span className="sr-only">Key name</span>
             <input
@@ -319,6 +323,21 @@ export default function IntegrationsSettings() {
           <button type="submit" className="btn btn-primary btn-sm shrink-0" disabled={busy === "add-key"}>
             {busy === "add-key" ? "Creating…" : "Create key"}
           </button>
+          </div>
+          <label className="flex items-start gap-2 text-footnote text-foreground">
+            <input
+              type="checkbox"
+              checked={keyLive}
+              onChange={(e) => setKeyLive(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+            />
+            <span>
+              Let Claude activate, pause and start flows with this key
+              <span className="block text-caption text-muted">
+                This sends messages to real people. Without it, Claude can only read and write drafts. The API for Zapier and Make can start live flows with any key.
+              </span>
+            </span>
+          </label>
         </form>
       </div>
     </section>

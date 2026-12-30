@@ -28,6 +28,7 @@ model User {
   ownedWorkspaces  Workspace[]           @relation("WorkspaceOwner")
   workspaceMembers WorkspaceMember[]
   sentInvitations  WorkspaceInvitation[] @relation("WorkspaceInvitationsSent")
+  mcpConnections   McpConnection[]
 }
 
 model Account {
@@ -94,6 +95,7 @@ model Workspace {
   mediaAssets           MediaAsset[]
   webhookEndpoints      WebhookEndpoint[]
   apiKeys               ApiKey[]
+  mcpConnections        McpConnection[]
 
   @@index([ownerId])
 }
@@ -877,6 +879,9 @@ model ApiKey {
   /// First characters of the key, to tell keys apart in the UI.
   prefix      String
   keyHash     String    @unique
+  /// May this key activate, pause and start flows through /mcp? Off unless
+  /// chosen when the key was created.
+  mcpLiveActions Boolean @default(false)
   createdById String?
   lastUsedAt  DateTime?
   revokedAt   DateTime?
@@ -885,4 +890,58 @@ model ApiKey {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+/// One app (Claude) a person connected to one workspace through the MCP
+/// sign-in. Tokens hang off it; revoking it ends all of them.
+model McpConnection {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  userId       String
+  /// OAuth client_id: a metadata document URL or a signed registration.
+  clientId     String
+  clientName   String
+  /// Host the sign-in returned to, shown next to the name.
+  redirectHost String
+  /// Granted permissions: read, drafts, live.
+  scopes       String[]
+  /// Set when the app exchanged its code; before that nothing is connected.
+  activatedAt  DateTime?
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokens    McpToken[]
+
+  @@index([workspaceId])
+  @@index([userId])
+}
+
+enum McpTokenKind {
+  CODE
+  ACCESS
+  REFRESH
+}
+
+/// Authorization code, access token or refresh token of a connection. Only
+/// a SHA-256 hash is stored.
+model McpToken {
+  id            String       @id @default(cuid())
+  connectionId  String
+  kind          McpTokenKind
+  tokenHash     String       @unique
+  /// Codes only: what the exchange has to match.
+  redirectUri   String?
+  codeChallenge String?
+  expiresAt     DateTime
+  /// Codes and refresh tokens work once.
+  usedAt        DateTime?
+  createdAt     DateTime     @default(now())
+
+  connection McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId])
+  @@index([expiresAt])
 }
