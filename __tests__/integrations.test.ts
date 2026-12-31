@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   startFlowForConversation: vi.fn(),
   updateContact: vi.fn(),
   prisma: {
+    workspaceMember: { findMany: vi.fn(async () => []) },
     webhookEndpoint: {
       findMany: vi.fn(),
       findUnique: vi.fn(),

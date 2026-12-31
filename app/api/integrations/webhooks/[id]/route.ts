@@ -7,7 +7,7 @@ import {
   notManager,
   readJson,
   requireIntegrationManager,
-  toEndpointView,
+  toEndpointViews,
   updateEndpointSchema,
 } from "@/lib/integrations/manage";
 import { writeAsManager } from "@/lib/integrations/member-access";
@@ -46,7 +46,8 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
       detail: { endpointId: id, host: new URL(row.url).host },
     });
   }
-  return NextResponse.json({ success: true, data: { endpoint: toEndpointView(row) } });
+  const [endpoint] = await toEndpointViews(workspaceId, [row]);
+  return NextResponse.json({ success: true, data: { endpoint } });
 }
 
 export async function DELETE(_request: NextRequest, { params }: RouteProps) {

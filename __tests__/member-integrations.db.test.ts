@@ -8,11 +8,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { NextRequest } from "next/server";
 
 const DB_URL = process.env.ISOLATION_DATABASE_URL;
-const session = vi.hoisted(() => ({ userId: null as string | null, cookie: undefined as string | undefined }));
+const session = vi.hoisted(() => ({ userId: null as string | null, email: undefined as string | undefined, cookie: undefined as string | undefined }));
 vi.mock("@/lib/auth", () => ({
   getCurrentUserId: async () => session.userId,
-  auth: async () => (session.userId ? { user: { id: session.userId } } : null),
+  auth: async () => (session.userId ? { user: { id: session.userId, email: session.email } } : null),
 }));
+vi.mock("@/lib/login-throttle", () => ({ registerAttempt: async () => true }));
+vi.mock("@/lib/workspace-invite-email", () => ({ sendInviteEmail: async () => true }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (session.cookie ? { name, value: session.cookie } : undefined) }),
   headers: async () => new Headers(),
@@ -46,6 +48,18 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
     return PATCH(req("PATCH", body), { params: Promise.resolve({ id }) });
   };
   const members = () => import("@/app/api/workspace/members/route");
+  const invite = async (name: string) => (await members()).POST(req("POST", { email: `${name}${DOMAIN}`, role: "MEMBER" }));
+  const invitation = (name: string, workspaceId = ws) =>
+    prisma.workspaceInvitation.findUnique({ where: { workspaceId_email: { workspaceId, email: `${name}${DOMAIN}` } } });
+  const accept = async (token: string) => {
+    const { POST } = await import("@/app/api/workspace/invitations/accept/route");
+    return POST(req("POST", { token }));
+  };
+  const signInAs = async (name: string) => {
+    const user = await prisma.user.create({ data: { email: `${name}${DOMAIN}`, name } });
+    [session.userId, session.email] = [user.id, user.email];
+    return user;
+  };
   const remove = async () => (await members()).DELETE(req("DELETE", { memberId: adminMember }));
   const demote = async () => (await members()).PATCH(req("PATCH", { memberId: adminMember, role: "MEMBER" }));
   const liveKeys = async () =>
@@ -247,7 +261,7 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
 
   it("ends them when an accepted invitation lowers the role, and only then", async () => {
     const { joinWorkspace } = await import("@/lib/workspace-join");
-    const invite = (role: string) =>
+    const inviteAs = (role: string) =>
       prisma.workspaceInvitation.upsert({
         where: { workspaceId_email: { workspaceId: ws, email: `admin${DOMAIN}` } },
         create: { workspaceId: ws, email: `admin${DOMAIN}`, role, token: `t-${ws}`, invitedByUserId: owner, expiresAt: new Date(Date.now() + 60_000) },
@@ -255,9 +269,9 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
       });
     as(admin);
     await createKey("admin-here");
-    await joinWorkspace(await invite("ADMIN"), admin);
+    await joinWorkspace(await inviteAs("ADMIN"), admin);
     expect(await liveKeys()).toEqual(["admin-here"]);
-    await joinWorkspace(await invite("MEMBER"), admin);
+    await joinWorkspace(await inviteAs("MEMBER"), admin);
     expect(await liveKeys()).toEqual([]);
     expect((await prisma.workspaceMember.findUnique({ where: { id: adminMember } })).role).toBe("MEMBER");
     expect((await prisma.workspaceInvitation.findFirst({ where: { workspaceId: ws } })).status).toBe("ACCEPTED");
@@ -279,16 +293,168 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
     expect(await isActive(hook)).toBe(true);
   });
 
+  for (const [label, change] of [
+    ["removal", remove],
+    ["demotion to member", demote],
+  ] as const) {
+    it(`${label} cancels the invitations they sent here, and no others`, async () => {
+      as(admin);
+      await invite("guest");
+      as(admin, ws2);
+      await invite("guest");
+      as(other);
+      await invite("guest-of-other");
+      as(admin);
+      await invite("taken-over");
+      as(other);
+      await invite("taken-over");
+      const { token, id } = await invitation("guest");
+      as(owner);
+      expect((await change()).status).toBe(200);
+
+      const statuses = await Promise.all([
+        invitation("guest"),
+        invitation("guest", ws2),
+        invitation("guest-of-other"),
+        invitation("taken-over"),
+      ]);
+      expect(statuses.map((row) => row.status)).toEqual(["REVOKED", "PENDING", "PENDING", "PENDING"]);
+      const events = await prisma.operationalEvent.findMany({ where: { workspaceId: ws, message: "workspace.invitation_revoked" } });
+      expect(events.map((e: { payload: unknown }) => e.payload)).toEqual([
+        expect.objectContaining({ actorUserId: owner, invitationId: id, invitedByUserId: admin }),
+      ]);
+      expect(JSON.stringify(events)).not.toContain(token);
+
+      const guest = await signInAs("guest");
+      expect((await accept(token)).status).toBe(404);
+      expect(await prisma.workspaceMember.count({ where: { workspaceId: ws, userId: guest.id } })).toBe(0);
+      const { acceptPendingInvitationsForUser } = await import("@/lib/workspace");
+      await acceptPendingInvitationsForUser(guest.id, guest.email);
+      const joined = await prisma.workspaceMember.findMany({ where: { userId: guest.id } });
+      expect(joined.map((m: { workspaceId: string }) => m.workspaceId)).toEqual([ws2]);
+    });
+  }
+
+  it("refuses an acceptance that overlaps with the cancellation, by link and on sign-in", async () => {
+    as(admin);
+    await invite("guest");
+    const { token } = await invitation("guest");
+    const guest = await signInAs("guest");
+    const { acceptPendingInvitationsForUser } = await import("@/lib/workspace");
+    let byLink: Promise<Response> | undefined;
+    let onSignIn: Promise<void> | undefined;
+    await prisma.$transaction(async (tx: typeof prisma) => {
+      const { endIntegrationsOf } = await import("@/lib/integrations/member-access");
+      await tx.workspaceMember.delete({ where: { id: adminMember } });
+      await endIntegrationsOf(tx, ws, admin);
+      // Both still read the invitation as pending.
+      byLink = accept(token);
+      onSignIn = acceptPendingInvitationsForUser(guest.id, guest.email);
+      const early = await Promise.race([
+        Promise.any([byLink, onSignIn.then(() => "joined")]),
+        new Promise((resolve) => setTimeout(() => resolve("all waiting"), 400)),
+      ]);
+      expect(early).toBe("all waiting");
+    });
+    expect((await byLink)?.status).toBe(404);
+    await onSignIn;
+    expect(await prisma.workspaceMember.count({ where: { userId: guest.id } })).toBe(0);
+    expect((await invitation("guest")).status).toBe("REVOKED");
+  });
+
+  it("refuses an invitation that overlaps with the removal of its sender", async () => {
+    as(admin);
+    let pending: Promise<Response> | undefined;
+    await prisma.$transaction(async (tx: typeof prisma) => {
+      await tx.workspaceMember.delete({ where: { id: adminMember } });
+      pending = invite("late");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect((await pending)?.status).toBe(403);
+    expect(await invitation("late")).toBeNull();
+  });
+
+  it("does not accept a link that a newer invitation replaced meanwhile", async () => {
+    as(admin);
+    await invite("guest");
+    const stale = await invitation("guest");
+    await invite("guest");
+    const guest = await prisma.user.create({ data: { email: `guest${DOMAIN}` } });
+    const { joinWorkspace } = await import("@/lib/workspace-join");
+    expect(await joinWorkspace(stale, guest.id)).toBe(false);
+    expect(await joinWorkspace(await invitation("guest"), guest.id)).toBe(true);
+    expect(await joinWorkspace(await invitation("guest"), guest.id)).toBe(false);
+  });
+
+  it("lists outside addresses by host only, for managers only", async () => {
+    const account = await prisma.instagramAccount.create({
+      data: { workspaceId: ws, instagramId: `mi_${ws}`, username: "x", accessToken: "enc" },
+    });
+    const flow = (name: string, status: string, url?: string) =>
+      prisma.flow.create({
+        data: {
+          workspaceId: ws,
+          instagramAccountId: account.id,
+          name,
+          status,
+          graph: {
+            startNodeId: "a",
+            nodes: url ? [{ id: "a", type: "action", actions: [{ id: "w", type: "webhook", url, headers: { Authorization: "secret-header" } }] }] : [],
+          },
+        },
+      });
+    await flow("Draft one", "DRAFT", "https://draft.example.com/x");
+    await flow("Live one", "ACTIVE", "https://user:secret-pass@hooks.example.com/secret-path?key=secret-query");
+    await flow("Harmless", "ACTIVE");
+    await prisma.aiProviderCredential.createMany({
+      data: [
+        { workspaceId: ws, provider: "openai-compatible", encryptedKey: "secret-key", keyFingerprint: "fp", baseUrl: "https://ai.example.com/secret-path/v1" },
+        { workspaceId: ws, provider: "openai", encryptedKey: "secret-key", keyFingerprint: "fp", baseUrl: "https://api.openai.com/v1" },
+      ],
+    });
+    const { GET } = await members();
+    as(owner);
+    const { data } = await (await GET()).json();
+    expect(data.outsideAddresses).toEqual({
+      flows: [
+        { name: "Live one", active: true, hosts: ["hooks.example.com"] },
+        { name: "Draft one", active: false, hosts: ["draft.example.com"] },
+      ],
+      aiHosts: ["ai.example.com"],
+    });
+    expect(JSON.stringify(data)).not.toContain("secret");
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: ws, userId: other }, data: { role: "MEMBER" } });
+    as(other);
+    expect(JSON.stringify(await (await GET()).json())).not.toContain("example.com");
+  });
+
+  it("says when a webhook's address came from someone who no longer manages the account", async () => {
+    as(admin);
+    const theirs = await createHook("https://admin.example.com/x");
+    as(other);
+    const others = await createHook("https://other.example.com/x");
+    as(owner);
+    await remove();
+    const { GET } = await import("@/app/api/integrations/webhooks/route");
+    const { data } = await (await GET()).json();
+    const flag = (id: string) => data.endpoints.find((e: { id: string }) => e.id === id).setByFormerManager;
+    expect([flag(theirs), flag(others)]).toEqual([true, false]);
+    const patched = (await (await patchHook(theirs, { events: ["flow.completed"] })).json()).data.endpoint;
+    expect(patched).toMatchObject({ isActive: false, setByFormerManager: true });
+    expect(JSON.stringify(data)).not.toContain(admin);
+  });
+
   it("tells managers, not members, what would stop working", async () => {
     as(admin);
     await createKey("admin-here");
     await createHook("https://admin.example.com/x");
+    await invite("guest");
     const { GET } = await members();
     as(owner);
     const { data } = await (await GET()).json();
     const row = (userId: string) => data.members.find((m: { user: { id: string } }) => m.user.id === userId);
-    expect(row(admin).integrations).toEqual({ apiKeys: 1, webhooks: 1 });
-    expect(row(other).integrations).toEqual({ apiKeys: 0, webhooks: 0 });
+    expect(row(admin).integrations).toEqual({ apiKeys: 1, webhooks: 1, invitations: 1 });
+    expect(row(other).integrations).toEqual({ apiKeys: 0, webhooks: 0, invitations: 0 });
     await prisma.workspaceMember.updateMany({ where: { workspaceId: ws, userId: other }, data: { role: "MEMBER" } });
     as(other);
     expect(JSON.stringify(await (await GET()).json())).not.toContain('"integrations"');

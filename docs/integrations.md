@@ -7,9 +7,13 @@ OpenSetter talks to Zapier, Make, n8n or your own code in two directions:
 
 Both are set up under **Settings > Integrations** and only owners and
 admins can see or change them. When an admin is removed or becomes a member,
-the API keys they created in that account are revoked and the webhooks whose
-address they set are paused. Resume a webhook only if you know its address. To build flows by talking to Claude, see
-[mcp.md](mcp.md).
+the API keys they created in that account are revoked, the webhooks whose
+address they set are paused and the open invitations they sent are cancelled.
+Resume a webhook only if you know its address. Flow steps that call an outside
+address and own AI provider addresses keep running: the dialog lists their
+hosts so you can check them.
+
+To build flows by talking to Claude, see [mcp.md](mcp.md).
 
 ## Webhooks
 

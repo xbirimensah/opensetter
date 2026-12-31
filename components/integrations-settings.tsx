@@ -232,6 +232,11 @@ export default function IntegrationsSettings() {
                     {endpoint.url}
                   </p>
                   <p className={`mt-0.5 truncate text-caption ${status.tone}`}>{status.text}</p>
+                  {!endpoint.isActive && endpoint.setByFormerManager && (
+                    <p className="mt-0.5 text-caption text-muted">
+                      The person who set this address no longer manages this account. Check the address before you resume it.
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <button

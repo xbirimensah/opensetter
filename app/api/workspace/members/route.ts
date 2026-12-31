@@ -4,7 +4,13 @@ import { sendInviteEmail } from "@/lib/workspace-invite-email";
 import { z } from "zod";
 import { registerAttempt } from "@/lib/login-throttle";
 import { prisma } from "@/lib/db/client";
-import { auditEndedIntegrations, countIntegrationsByUser, endIntegrationsOf } from "@/lib/integrations/member-access";
+import {
+  auditEndedIntegrations,
+  countIntegrationsByUser,
+  endIntegrationsOf,
+  writeAsManager,
+} from "@/lib/integrations/member-access";
+import { listOutsideAddresses } from "@/lib/integrations/outside-addresses";
 import { endConnectionsOf } from "@/lib/oauth/tokens";
 import {
   buildInvitationUrl,
@@ -70,13 +76,16 @@ async function getMemberPayload(
 
   // Invite links are bearer links: only people who manage the workspace see them.
   const canSeeLinks = currentUserRole ? canManageWorkspace(currentUserRole) : false;
-  const integrationsOf = canSeeLinks ? await countIntegrationsByUser(workspaceId) : null;
+  const [integrationsOf, outsideAddresses] = canSeeLinks
+    ? await Promise.all([countIntegrationsByUser(workspaceId), listOutsideAddresses(workspaceId)])
+    : [null, null];
   return {
     ...(currentUserRole ? { currentUserRole } : {}),
     ...(currentUserId ? { currentUserId } : {}),
     members: integrationsOf
       ? members.map((member) => ({ ...member, integrations: integrationsOf(member.user.id) }))
       : members,
+    ...(outsideAddresses ? { outsideAddresses } : {}),
     invitations: invitations.map(({ token, ...invitation }) => ({
       ...invitation,
       ...(canSeeLinks ? { inviteUrl: buildInvitationUrl(token) } : {}),
@@ -101,6 +110,13 @@ export async function GET() {
   });
 }
 
+function cannotInvite() {
+  return NextResponse.json(
+    { success: false, error: "Only owners and admins can invite members" },
+    { status: 403 }
+  );
+}
+
 export async function POST(request: NextRequest) {
   const context = await getCurrentWorkspaceContext();
   if (!context) {
@@ -110,10 +126,7 @@ export async function POST(request: NextRequest) {
     );
   }
   if (!canManageWorkspace(context.role)) {
-    return NextResponse.json(
-      { success: false, error: "Only owners and admins can invite members" },
-      { status: 403 }
-    );
+    return cannotInvite();
   }
 
   const body = await request.json();
@@ -160,30 +173,22 @@ export async function POST(request: NextRequest) {
 
   // Everyone, existing users included, gets an invitation they must accept:
   // nobody is added to a workspace without saying yes.
-  const invitation = await prisma.workspaceInvitation.upsert({
-    where: {
-      workspaceId_email: {
-        workspaceId: context.workspaceId,
-        email,
-      },
-    },
-    create: {
-      workspaceId: context.workspaceId,
-      email,
-      role: parsed.data.role,
-      token: generateInvitationToken(),
-      invitedByUserId: context.userId,
-      expiresAt: getInvitationExpiry(),
-    },
-    update: {
-      role: parsed.data.role,
-      status: "PENDING",
-      token: generateInvitationToken(),
-      invitedByUserId: context.userId,
-      expiresAt: getInvitationExpiry(),
-    },
-    select: { token: true },
-  });
+  const details = {
+    role: parsed.data.role,
+    token: generateInvitationToken(),
+    invitedByUserId: context.userId,
+    expiresAt: getInvitationExpiry(),
+  };
+  const { workspaceId } = context;
+  const invitation = await writeAsManager(context, (tx) =>
+    tx.workspaceInvitation.upsert({
+      where: { workspaceId_email: { workspaceId, email } },
+      create: { workspaceId, email, ...details },
+      update: { status: "PENDING", ...details },
+      select: { token: true },
+    })
+  );
+  if (!invitation) return cannotInvite();
   const inviter = await prisma.user.findUnique({
     where: { id: context.userId },
     select: { name: true },

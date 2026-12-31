@@ -11,19 +11,20 @@ import {
   notManager,
   readJson,
   requireIntegrationManager,
-  toEndpointView,
+  toEndpointViews,
 } from "@/lib/integrations/manage";
 import { writeAsManager } from "@/lib/integrations/member-access";
 
 export async function GET() {
   const access = await requireIntegrationManager();
   if (!access.ok) return access.response;
+  const { workspaceId } = access.context;
   const rows = await prisma.webhookEndpoint.findMany({
-    where: { workspaceId: access.context.workspaceId },
+    where: { workspaceId },
     select: ENDPOINT_VIEW_SELECT,
     orderBy: { createdAt: "asc" },
   });
-  return NextResponse.json({ success: true, data: { endpoints: rows.map(toEndpointView) } });
+  return NextResponse.json({ success: true, data: { endpoints: await toEndpointViews(workspaceId, rows) } });
 }
 
 /** Add an endpoint. The signing secret is returned once, here only. */
@@ -57,5 +58,6 @@ export async function POST(request: NextRequest) {
     actorUserId: userId,
     detail: { endpointId: row.id, host: new URL(row.url).host },
   });
-  return NextResponse.json({ success: true, data: { endpoint: toEndpointView(row), secret } }, { status: 201 });
+  const [endpoint] = await toEndpointViews(workspaceId, [row]);
+  return NextResponse.json({ success: true, data: { endpoint, secret } }, { status: 201 });
 }

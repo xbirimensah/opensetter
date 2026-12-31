@@ -5,6 +5,13 @@ import { normalizeInvitationEmail } from "@/lib/workspace-invitations";
 import { joinWorkspace } from "@/lib/workspace-join";
 import { setActiveWorkspaceCookie } from "@/lib/active-workspace";
 
+function noLongerAvailable() {
+  return NextResponse.json(
+    { success: false, error: "Invitation is no longer available" },
+    { status: 404 }
+  );
+}
+
 export async function POST(request: NextRequest) {
   const session = await auth();
   if (!session?.user?.id || !session.user.email) {
@@ -28,10 +35,7 @@ export async function POST(request: NextRequest) {
     include: { workspace: { select: { name: true } } },
   });
   if (!invitation || invitation.status !== "PENDING") {
-    return NextResponse.json(
-      { success: false, error: "Invitation is no longer available" },
-      { status: 404 }
-    );
+    return noLongerAvailable();
   }
 
   if (invitation.expiresAt <= new Date()) {
@@ -52,7 +56,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  await joinWorkspace(invitation, session.user.id);
+  if (!(await joinWorkspace(invitation, session.user.id))) return noLongerAvailable();
 
   const response = NextResponse.json({
     success: true,

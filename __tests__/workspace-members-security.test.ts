@@ -5,7 +5,10 @@ const state = vi.hoisted(() => ({
 }));
 const db = vi.hoisted(() => ({
   workspaceMember: { findFirst: vi.fn(), findMany: vi.fn(async () => []), update: vi.fn(), delete: vi.fn(), upsert: vi.fn() },
-  workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => ({ token: "tok" })), updateMany: vi.fn() },
+  workspaceInvitation: { findMany: vi.fn(async () => []), upsert: vi.fn(async () => ({ token: "tok" })), updateMany: vi.fn(), updateManyAndReturn: vi.fn(async () => []) },
+  flow: { findMany: vi.fn(async () => []) },
+  aiProviderCredential: { findMany: vi.fn(async () => []) },
+  $queryRaw: vi.fn(async () => [{ role: state.context.role }]),
   user: { findUnique: vi.fn() },
   mcpConnection: { findMany: vi.fn(async () => []) },
   apiKey: { findMany: vi.fn(async () => []), updateManyAndReturn: vi.fn(async () => []) },

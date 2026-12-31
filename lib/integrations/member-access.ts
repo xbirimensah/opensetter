@@ -1,7 +1,8 @@
 /**
  * Integrations belong to the workspace but act for whoever set them up: an
- * API key keeps working and a webhook keeps receiving contact data. Both end
- * when that person stops managing the workspace.
+ * API key keeps working, a webhook keeps receiving contact data and an open
+ * invitation still lets someone in. All of them end when that person stops
+ * managing the workspace.
  */
 
 import type { Prisma } from "@/app/generated/prisma/client";
@@ -13,11 +14,12 @@ import { canManageWorkspace } from "@/lib/workspace-role";
 export interface EndedIntegrations {
   keyIds: string[];
   endpointIds: string[];
+  invitationIds: string[];
 }
 
 /**
- * Revoke their API keys and pause the webhooks whose address they set, in
- * this workspace only. Call it after the membership change, in the same
+ * Revoke their API keys, pause the webhooks whose address they set and cancel
+ * the open invitations they sent (last), in this workspace only. Call it after the membership change, in the same
  * transaction: writeAsManager relies on that order.
  */
 export async function endIntegrationsOf(
@@ -35,10 +37,16 @@ export async function endIntegrationsOf(
     data: { isActive: false },
     select: { id: true },
   });
-  return { keyIds: keys.map((row) => row.id), endpointIds: endpoints.map((row) => row.id) };
+  const invitations = await tx.workspaceInvitation.updateManyAndReturn({
+    where: { workspaceId, invitedByUserId: userId, status: "PENDING" },
+    data: { status: "REVOKED" },
+    select: { id: true },
+  });
+  const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id);
+  return { keyIds: ids(keys), endpointIds: ids(endpoints), invitationIds: ids(invitations) };
 }
 
-/** One audit entry per key and webhook, after the transaction committed. */
+/** One audit entry per key, webhook and invitation, after the transaction committed. */
 export async function auditEndedIntegrations(
   ended: EndedIntegrations,
   ids: { workspaceId: string; actorUserId: string; userId: string }
@@ -50,6 +58,9 @@ export async function auditEndedIntegrations(
     ),
     ...ended.endpointIds.map((endpointId) =>
       audit({ action: "webhooks.endpoint_paused", workspaceId, actorUserId, detail: { endpointId, setByUserId: userId } })
+    ),
+    ...ended.invitationIds.map((invitationId) =>
+      audit({ action: "workspace.invitation_revoked", workspaceId, actorUserId, detail: { invitationId, invitedByUserId: userId } })
     ),
   ]);
 }
@@ -76,16 +87,20 @@ export async function writeAsManager<T>(
 export interface IntegrationCounts {
   apiKeys: number;
   webhooks: number;
+  /** Open invitations they sent. */
+  invitations: number;
 }
 
 /** What would stop working, per person, for the warning before a removal. */
 export async function countIntegrationsByUser(workspaceId: string): Promise<(userId: string) => IntegrationCounts> {
-  const [keys, endpoints] = await Promise.all([
+  const [keys, endpoints, invitations] = await Promise.all([
     prisma.apiKey.findMany({ where: { workspaceId, revokedAt: null }, select: { createdById: true } }),
     prisma.webhookEndpoint.findMany({ where: { workspaceId, isActive: true }, select: { urlSetById: true } }),
+    prisma.workspaceInvitation.findMany({ where: { workspaceId, status: "PENDING" }, select: { invitedByUserId: true } }),
   ]);
   return (userId) => ({
     apiKeys: keys.filter((row) => row.createdById === userId).length,
     webhooks: endpoints.filter((row) => row.urlSetById === userId).length,
+    invitations: invitations.filter((row) => row.invitedByUserId === userId).length,
   });
 }

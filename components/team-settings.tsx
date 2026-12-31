@@ -10,6 +10,8 @@
 
 import { useEffect, useState } from "react";
 import { SelectChevron } from "@/components/account-select";
+import type { IntegrationCounts } from "@/lib/integrations/member-access";
+import type { OutsideAddresses } from "@/lib/integrations/outside-addresses";
 import { demoteWarning, removeWarning } from "@/lib/member-access-warning";
 
 type Role = "OWNER" | "ADMIN" | "MEMBER";
@@ -23,8 +25,10 @@ interface MembersData {
     createdAt: string;
     user: { id: string; email: string | null; name: string | null };
     /** Only sent to people who manage the account. */
-    integrations?: { apiKeys: number; webhooks: number };
+    integrations?: IntegrationCounts;
   }>;
+  /** Only sent to people who manage the account. */
+  outsideAddresses?: OutsideAddresses;
   invitations: Array<{
     id: string;
     email: string;
@@ -103,7 +107,7 @@ export default function TeamSettings({ accountName }: { accountName: string }) {
   }
 
   function accessOf({ user, role, integrations }: MembersData["members"][number]) {
-    return { display: user.name ?? user.email ?? "this person", accountName, role, integrations };
+    return { display: user.name ?? user.email ?? "this person", accountName, role, integrations, outsideAddresses: data?.outsideAddresses };
   }
 
   function remove(member: MembersData["members"][number]) {

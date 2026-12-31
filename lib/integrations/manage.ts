@@ -6,6 +6,7 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/db/client";
 import { assertPublicHttpsUrl } from "@/lib/flows/safe-http";
 import { canManageWorkspace, getCurrentWorkspaceContext, type WorkspaceContext } from "@/lib/workspace-access";
 import { WEBHOOK_EVENTS } from "./catalog";
@@ -71,9 +72,11 @@ export interface EndpointView {
   lastStatus: number | null;
   lastError: string | null;
   createdAt: string;
+  /** Whoever set the address no longer manages the workspace. */
+  setByFormerManager: boolean;
 }
 
-export function toEndpointView(row: {
+type EndpointRow = {
   id: string;
   url: string;
   events: string[];
@@ -82,7 +85,16 @@ export function toEndpointView(row: {
   lastStatus: number | null;
   lastError: string | null;
   createdAt: Date;
-}): EndpointView {
+  urlSetById: string | null;
+};
+
+export async function toEndpointViews(workspaceId: string, rows: EndpointRow[]): Promise<EndpointView[]> {
+  const members = await prisma.workspaceMember.findMany({ where: { workspaceId }, select: { userId: true, role: true } });
+  const managerIds = new Set(members.filter((member) => canManageWorkspace(member.role)).map((member) => member.userId));
+  return rows.map((row) => toEndpointView(row, row.urlSetById !== null && !managerIds.has(row.urlSetById)));
+}
+
+function toEndpointView(row: EndpointRow, setByFormerManager: boolean): EndpointView {
   return {
     id: row.id,
     url: row.url,
@@ -92,6 +104,7 @@ export function toEndpointView(row: {
     lastStatus: row.lastStatus,
     lastError: row.lastError,
     createdAt: row.createdAt.toISOString(),
+    setByFormerManager,
   };
 }
 
@@ -104,6 +117,7 @@ export const ENDPOINT_VIEW_SELECT = {
   lastStatus: true,
   lastError: true,
   createdAt: true,
+  urlSetById: true,
 } as const;
 
 export interface ApiKeyView {
