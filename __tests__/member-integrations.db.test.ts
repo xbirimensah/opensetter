@@ -362,6 +362,18 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
     expect((await invitation("guest")).status).toBe("REVOKED");
   });
 
+  it("cancels their invitations when an accepted invitation lowers their role", async () => {
+    as(admin);
+    await invite("guest");
+    const { email } = await prisma.user.findUniqueOrThrow({ where: { id: admin } });
+    const lowering = await prisma.workspaceInvitation.create({
+      data: { workspaceId: ws, email, role: "MEMBER", token: `lower-${ws}`, invitedByUserId: owner, expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const { joinWorkspace } = await import("@/lib/workspace-join");
+    expect(await joinWorkspace(lowering, admin)).toBe(true);
+    expect((await invitation("guest")).status).toBe("REVOKED");
+  });
+
   it("refuses an invitation that overlaps with the removal of its sender", async () => {
     as(admin);
     let pending: Promise<Response> | undefined;
@@ -406,9 +418,14 @@ describe.skipIf(!DB_URL)("integrations of someone who stops managing a workspace
     await flow("Draft one", "DRAFT", "https://draft.example.com/x");
     await flow("Live one", "ACTIVE", "https://user:secret-pass@hooks.example.com/secret-path?key=secret-query");
     await flow("Harmless", "ACTIVE");
+    const oddGraphs = [{}, { nodes: {} }, { nodes: [null, { type: "action" }, { type: "action", actions: [null] }] }];
+    for (const graph of oddGraphs) {
+      await prisma.flow.create({ data: { workspaceId: ws, instagramAccountId: account.id, name: "Odd", status: "ACTIVE", graph } });
+    }
     await prisma.aiProviderCredential.createMany({
       data: [
         { workspaceId: ws, provider: "openai-compatible", encryptedKey: "secret-key", keyFingerprint: "fp", baseUrl: "https://ai.example.com/secret-path/v1" },
+        { workspaceId: ws, provider: "anthropic", encryptedKey: "secret-key", keyFingerprint: "fp", baseUrl: "https://api.anthropic.com" },
         { workspaceId: ws, provider: "openai", encryptedKey: "secret-key", keyFingerprint: "fp", baseUrl: "https://api.openai.com/v1" },
       ],
     });

@@ -40,19 +40,28 @@ describe("warning before someone loses access", () => {
       ...admin,
       outsideAddresses: { flows: [flow("Webinar"), flow("Old", false, ["a.example.com", "b.example.com"])], aiHosts: ["ai.example.com"] },
     });
-    expect(text).toContain('"Webinar" (hooks.example.com)');
-    expect(text).toContain('"Old" (not active, a.example.com, b.example.com)');
-    expect(text).toContain("AI provider address: ai.example.com");
+    expect(text).toContain('hooks.example.com ("Webinar")');
+    expect(text).toContain('a.example.com ("Old" not active), b.example.com ("Old" not active)');
+    expect(text).toContain("AI provider address saved in this account: ai.example.com");
     expect(text).toContain("OpenSetter does not change these. Check that every address is still yours.");
     const outside = text.slice(text.indexOf("Flows in this account"));
     expect(outside).not.toMatch(/Lea|they/i);
   });
 
-  it("keeps the list short and on one line per flow", () => {
-    const flows = ["a", "b", "c", "d", "e"].map((name) => flow(name));
-    const text = demoteWarning({ ...admin, outsideAddresses: { flows: [flow(`x\n\n${"y".repeat(200)}`), ...flows], aiHosts: [] } });
-    expect(text).toContain("and 3 more");
-    expect(text).not.toContain('"c"');
+  it("never hides a host behind flows that share another one", () => {
+    const flows = [...["CRM 1", "CRM 2", "CRM 3", "CRM 4"].map((name) => flow(name)), flow("Welcome", true, ["other.example.net"])];
+    const text = removeWarning({ ...admin, outsideAddresses: { flows, aiHosts: [] } });
+    expect(text).toContain('hooks.example.com ("CRM 1", "CRM 2" and 2 more), other.example.net ("Welcome").');
+  });
+
+  it("says where to look when there are too many hosts", () => {
+    const flows = Array.from({ length: 12 }, (_, i) => flow(`f${i}`, true, [`h${i}.example.com`]));
+    const text = removeWarning({ ...admin, outsideAddresses: { flows, aiHosts: [] } });
+    expect(text).toContain('h9.example.com ("f9") and 2 more.\nOpen Flows to see the rest.');
+  });
+
+  it("keeps long flow names short and on one line", () => {
+    const text = demoteWarning({ ...admin, outsideAddresses: { flows: [flow(`x\n\n${"y".repeat(200)}`)], aiHosts: [] } });
     expect(text).not.toContain("x\n");
     expect(text).not.toContain("y".repeat(61));
   });

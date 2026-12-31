@@ -4,7 +4,8 @@ import type { IntegrationCounts } from "@/lib/integrations/member-access";
 import type { OutsideAddresses, OutsideFlow } from "@/lib/integrations/outside-addresses";
 
 // Browsers cut long confirm dialogs, so lists and names stay short.
-const MAX_LISTED = 3;
+const MAX_FLOWS_PER_HOST = 2;
+const MAX_HOSTS = 10;
 const MAX_NAME_LENGTH = 60;
 
 interface MemberAccess {
@@ -15,9 +16,9 @@ interface MemberAccess {
   outsideAddresses?: OutsideAddresses;
 }
 
-function shortList(items: string[]): string {
-  const more = items.length - MAX_LISTED;
-  return items.slice(0, MAX_LISTED).join(", ") + (more > 0 ? ` and ${more} more` : "");
+function shortList(items: string[], max: number): string {
+  const more = items.length - max;
+  return items.slice(0, max).join(", ") + (more > 0 ? ` and ${more} more` : "");
 }
 
 function shortName(name: string): string {
@@ -41,16 +42,25 @@ function endsWarning({ role, integrations }: MemberAccess): string {
     : "Any API keys they created here stop working, webhooks they set up are paused and open invitations they sent are cancelled.";
 }
 
-function describeFlow({ name, active, hosts }: OutsideFlow): string {
-  return `"${shortName(name)}" (${active ? "" : "not active, "}${shortList(hosts)})`;
+/** Grouped by host, so many flows with a familiar address can't push another one out of the list. */
+function describeHosts(flows: OutsideFlow[]): string[] {
+  const hosts = [...new Set(flows.flatMap((flow) => flow.hosts))];
+  return hosts.map((host) => {
+    const names = flows
+      .filter((flow) => flow.hosts.includes(host))
+      .map(({ name, active }) => `"${shortName(name)}"${active ? "" : " not active"}`);
+    return `${host} (${shortList(names, MAX_FLOWS_PER_HOST)})`;
+  });
 }
 
 /** It isn't recorded who added these, so the text is about the account, not the person. */
 function outsideWarning({ outsideAddresses }: MemberAccess): string {
   const { flows = [], aiHosts = [] } = outsideAddresses ?? {};
+  const flowHosts = describeHosts(flows);
   const lines = [
-    flows.length > 0 && `Flows in this account that send data to outside addresses: ${shortList(flows.map(describeFlow))}.`,
-    aiHosts.length > 0 && `This account uses its own AI provider address: ${shortList(aiHosts)}.`,
+    flowHosts.length > 0 && `Flows in this account send data to these outside addresses: ${shortList(flowHosts, MAX_HOSTS)}.`,
+    flowHosts.length > MAX_HOSTS && "Open Flows to see the rest.",
+    aiHosts.length > 0 && `AI provider address saved in this account: ${shortList(aiHosts, MAX_HOSTS)}.`,
   ].filter(Boolean);
   if (lines.length === 0) return "";
   return [...lines, "OpenSetter does not change these. Check that every address is still yours."].join("\n");

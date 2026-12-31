@@ -7,7 +7,7 @@
 import type { FlowStatus } from "@/app/generated/prisma/client";
 import { PROVIDER_CATALOG } from "@/lib/ai-setter/providers/catalog";
 import { prisma } from "@/lib/db/client";
-import type { FlowGraph } from "@/lib/flows/types";
+import type { FlowAction, FlowGraph } from "@/lib/flows/types";
 
 export interface OutsideFlow {
   name: string;
@@ -19,6 +19,9 @@ export interface OutsideAddresses {
   flows: OutsideFlow[];
   aiHosts: string[];
 }
+
+// The catalog has no default for Anthropic: its SDK knows the address.
+const ANTHROPIC_HOST = "api.anthropic.com";
 
 function hostOf(url: string | null | undefined): string | null {
   try {
@@ -32,17 +35,24 @@ function uniqueHosts(urls: Array<string | null | undefined>): string[] {
   return [...new Set(urls.map(hostOf).filter((host) => host !== null))];
 }
 
+/** Stored graphs are not checked again when read, so an odd one must not break the page. */
+function actionsOf(graph: unknown): FlowAction[] {
+  const nodes = (graph as Partial<FlowGraph> | null)?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  return nodes
+    .flatMap((node) => (node?.type === "action" && Array.isArray(node.actions) ? node.actions : []))
+    .filter(Boolean);
+}
+
 function toOutsideFlow(row: { name: string; status: FlowStatus; graph: unknown }): OutsideFlow {
-  const nodes = (row.graph as Partial<FlowGraph> | null)?.nodes ?? [];
-  const urls = nodes.flatMap((node) =>
-    node.type === "action" ? node.actions.flatMap((action) => (action.type === "webhook" ? [action.url] : [])) : []
-  );
+  const urls = actionsOf(row.graph).flatMap((action) => (action.type === "webhook" ? [action.url] : []));
   return { name: row.name, active: row.status === "ACTIVE", hosts: uniqueHosts(urls) };
 }
 
 function ownAddress({ provider, baseUrl }: { provider: string; baseUrl: string | null }): string | null {
-  const usual = Object.entries(PROVIDER_CATALOG).find(([id]) => id === provider)?.[1].defaultBaseUrl;
-  return hostOf(baseUrl) === hostOf(usual) ? null : baseUrl;
+  const catalogUrl = Object.entries(PROVIDER_CATALOG).find(([id]) => id === provider)?.[1].defaultBaseUrl;
+  const usualHost = provider === "anthropic" ? ANTHROPIC_HOST : hostOf(catalogUrl);
+  return hostOf(baseUrl) === usualHost ? null : baseUrl;
 }
 
 /** Active flows first, then by name. */
